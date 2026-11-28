@@ -12,6 +12,7 @@ struct SongSession
     std::vector<tab::PlayedBar> order;
     juce::File file;
     int shownTrack = 0;
+    double startBeat = 0.0;   // where Play starts, on the played timeline
     std::vector<bool> trackOn;
     double speed = 1.0;
 
@@ -48,6 +49,7 @@ private:
     void rebuildTrackToggles();
     void sendToBand (bool restart);
     void togglePlay();
+    void chooseStart (double beat);
     bool bandHasSong() const;
 
     AudioEngine& engine;
@@ -60,6 +62,7 @@ private:
     juce::Label speedLabel { {}, "Speed" };
     juce::ComboBox speedChoice;
     juce::TextButton playButton { "Play" };
+    juce::TextButton fromTopButton { "From the top" };
     juce::Label statusLabel;
     juce::Label bandLabel { {}, "Band plays" };
     juce::OwnedArray<juce::ToggleButton> trackToggles;

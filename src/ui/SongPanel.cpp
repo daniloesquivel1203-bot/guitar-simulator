@@ -94,9 +94,15 @@ SongPanel::SongPanel (AudioEngine& engineToUse, SongSession& sessionToUse)
     };
     addAndMakeVisible (speedChoice);
 
-    playButton.setTooltip ("Play the song from the start, after a bar of count-in.");
+    playButton.setTooltip ("Play from the green marker, after a bar of count-in. Click the tab to move the marker.");
     playButton.onClick = [this] { togglePlay(); };
     addAndMakeVisible (playButton);
+
+    fromTopButton.setTooltip ("Move the start marker back to the first bar.");
+    fromTopButton.onClick = [this] { chooseStart (0.0); };
+    addAndMakeVisible (fromTopButton);
+
+    tabView.onStartChosen = [this] (double beat) { chooseStart (beat); };
 
     statusLabel.setFont (juce::FontOptions (13.0f));
     statusLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.7f));
@@ -119,7 +125,10 @@ SongPanel::SongPanel (AudioEngine& engineToUse, SongSession& sessionToUse)
 
     vblank = std::make_unique<juce::VBlankAttachment> (this, [this]
     {
-        if (bandHasSong())
+        const bool playing = isPlaying (engine, session);
+        tabView.setPlaying (playing);
+
+        if (playing)
             tabView.setPosition (engine.getPractice().getJamTrack().getPositionBeats());
     });
 
@@ -179,6 +188,7 @@ void SongPanel::load (const juce::File& file, bool quiet)
     session.shownTrack = session.song.firstTabTrack();
     session.trackOn.assign (session.song.tracks.size(), true);
     session.handedToBand = false;
+    session.startBeat = 0.0;
     session.lengthBeats = tab::totalBeats (session.song, session.order);
 
     engine.getSettings().setValue (lastFileKey, file.getFullPathName());
@@ -200,6 +210,7 @@ void SongPanel::refreshSongControls()
 
         titleLabel.setText (heading, juce::dontSendNotification);
         tabView.setSong (&session.song, &session.order, session.shownTrack);
+        tabView.setStart (session.startBeat);
 
         if (bandHasSong())
             tabView.setPosition (engine.getPractice().getJamTrack().getPositionBeats());
@@ -222,6 +233,7 @@ void SongPanel::refreshSongControls()
     trackChoice.setSelectedId (session.shownTrack + 1, juce::dontSendNotification);
     trackChoice.setEnabled (loaded);
     playButton.setEnabled (loaded);
+    fromTopButton.setEnabled (loaded);
 
     rebuildTrackToggles();
     timerCallback();
@@ -268,7 +280,19 @@ void SongPanel::sendToBand (bool restart)
     session.handedToBand = true;
 
     if (restart)
-        band.start (true);
+        band.start (true);   // TODO start from session.startBeat once JamTrack can
+}
+
+void SongPanel::chooseStart (double beat)
+{
+    session.startBeat = juce::jlimit (0.0, juce::jmax (0.0, session.lengthBeats - 0.01), beat);
+    tabView.setStart (session.startBeat);
+
+    // While playing, jump straight to the new spot.
+    if (isPlaying (engine, session))
+        sendToBand (true);
+
+    timerCallback();
 }
 
 void SongPanel::togglePlay()
@@ -300,7 +324,7 @@ void SongPanel::timerCallback()
         return;
     }
 
-    const double beat = tabView.getPosition();
+    const double beat = playing ? tabView.getPosition() : session.startBeat;
     const auto map = tab::tempoMap (session.song, session.order);
     double bpm = map.front().bpm;
 
@@ -316,10 +340,10 @@ void SongPanel::timerCallback()
 
     juce::String status;
 
-    if (beat < 0.0)
+    if (playing && beat < session.startBeat)
         status << "Count-in...   ";
     else
-        status << "Bar " << barNumber << " of " << (int) session.song.masterBars.size() << "   ";
+        status << (playing ? "Bar " : "Starts at bar ") << barNumber << " of " << (int) session.song.masterBars.size() << "   ";
 
     status << juce::String (juce::roundToInt (bpm * session.speed)) << " BPM";
 
@@ -352,7 +376,9 @@ void SongPanel::resized()
     titleLabel.setBounds (top);
 
     area.removeFromTop (gap);
-    statusLabel.setBounds (area.removeFromTop (22));
+    auto statusRow = area.removeFromTop (24);
+    fromTopButton.setBounds (statusRow.removeFromRight (110));
+    statusLabel.setBounds (statusRow);
     area.removeFromTop (gap / 2);
 
     // Track switches along the bottom, wrapping onto a second row if needed.
