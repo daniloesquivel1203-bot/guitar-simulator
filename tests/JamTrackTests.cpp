@@ -501,3 +501,43 @@ TEST_CASE ("the guitar and bass play in tune")
         CHECK (std::abs (centsBetween (pitchOf (out), synth::midiToHz (note))) < 8.0);
     }
 }
+
+TEST_CASE ("the band can start part-way through, with the count-in leading up to that beat")
+{
+    JamTrack track;
+    track.prepare (rate);
+    auto song = arrangement (Style::rock, "I - V - vi - IV");
+    song.loops = false;
+    track.setArrangement (song);
+    track.start (true, 8.0);
+
+    // At 120 BPM: two seconds of count-in, from beat 4 up to beat 8.
+    run (track, 0.25);
+    CHECK (track.getPositionBeats() > 4.0);
+    CHECK (track.getPositionBeats() < 8.0);
+
+    const auto countIn = run (track, 1.6);
+    CHECK (countIn.peak() > 0.01f);
+    CHECK (track.getPositionBeats() < 8.0);
+
+    run (track, 0.5);
+    CHECK (track.getPositionBeats() > 8.0);
+    CHECK (track.isPlaying());
+
+    // Eight beats left at 120 BPM: done within about four seconds.
+    run (track, 4.2);
+    CHECK (! track.isPlaying());
+    CHECK (juce::exactlyEqual (track.getPositionBeats(), 16.0));
+}
+
+TEST_CASE ("starting part-way without a count-in begins straight at that beat")
+{
+    JamTrack track;
+    track.prepare (rate);
+    track.setArrangement (arrangement (Style::pop));
+    track.start (false, 6.0);
+    run (track, 0.1);
+    CHECK (track.getPositionBeats() > 6.0);
+    CHECK (track.getPositionBeats() < 6.5);
+    CHECK (run (track, 1.0).peak() > 0.01f);
+}

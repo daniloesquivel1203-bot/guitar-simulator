@@ -29,8 +29,15 @@ public:
         place, so changing the key or a chord takes effect straight away. */
     void setArrangement (jam::Arrangement);
 
-    /** Starts from the top of the loop, after a bar of count-in clicks if asked. */
-    void start (bool countIn)   { requestedCountIn.store (countIn); request.store (Request::start); }
+    /** Starts at `fromBeat` (the top of the loop by default), after a bar of
+        count-in clicks if asked. Notes that began before `fromBeat` are not
+        played. During the count-in, getPositionBeats() runs up to `fromBeat`. */
+    void start (bool countIn, double fromBeat = 0.0)
+    {
+        requestedCountIn.store (countIn);
+        requestedFromBeat.store (juce::jmax (0.0, fromBeat));
+        request.store (Request::start);
+    }
     void stop()                 { request.store (Request::stop); }
 
     bool isPlaying() const noexcept   { return playing.load(); }
@@ -81,6 +88,7 @@ private:
 
     std::atomic<Request> request { Request::none };
     std::atomic<bool> requestedCountIn { true };
+    std::atomic<double> requestedFromBeat { 0.0 };
     std::atomic<bool> playing { false };
     std::atomic<bool> justStarted { false };
     std::atomic<double> positionBeats { 0.0 };
@@ -94,6 +102,7 @@ private:
 
     double sampleRate = 48000.0;
     double position = 0.0;
+    double startBeat = 0.0;   // where the band comes in after the count-in
     size_t cursor = 0;
     bool running = false;
     bool stopping = false;
