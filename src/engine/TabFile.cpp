@@ -68,36 +68,6 @@ namespace
         return nullptr;
     }
 
-    void sortBeats (Bar& bar)
-    {
-        std::stable_sort (bar.beats.begin(), bar.beats.end(),
-                          [] (const Beat& a, const Beat& b) { return a.position < b.position; });
-
-        // Voices that play at the same moment become one beat on the tab.
-        std::vector<Beat> merged;
-
-        for (auto& b : bar.beats)
-        {
-            if (! merged.empty() && std::abs (merged.back().position - b.position) < 1.0e-6)
-            {
-                auto& m = merged.back();
-
-                if (m.notes.empty())
-                    m.length = b.length;
-                else if (! b.notes.empty())
-                    m.length = juce::jmin (m.length, b.length);
-
-                m.notes.insert (m.notes.end(), b.notes.begin(), b.notes.end());
-            }
-            else
-            {
-                merged.push_back (std::move (b));
-            }
-        }
-
-        bar.beats = std::move (merged);
-    }
-
     //==========================================================================
     // Guitar Pro 7 / 8
 
@@ -446,7 +416,7 @@ namespace
                     }
                 }
 
-                sortBeats (bar);
+                mergeVoices (bar);
             }
         }
 
@@ -772,7 +742,7 @@ namespace
                         t.position = juce::jlimit (0.0, 1.0, t.position / mb.length);
                 }
 
-                sortBeats (bar);
+                mergeVoices (bar);
                 track.bars.push_back (std::move (bar));
                 ++measureIndex;
             }
@@ -835,7 +805,7 @@ LoadResult parseMusicXml (const juce::String& xml)
 
 juce::String supportedWildcard()
 {
-    return "*.gp;*.musicxml;*.xml;*.mxl";
+    return "*.gp;*.gp3;*.gp4;*.gp5;*.musicxml;*.xml;*.mxl";
 }
 
 LoadResult loadFile (const juce::File& file)
@@ -845,9 +815,8 @@ LoadResult loadFile (const juce::File& file)
 
     const auto ext = file.getFileExtension().toLowerCase();
 
-    if (ext == ".gp3" || ext == ".gp4" || ext == ".gp5" || ext == ".gpx")
-        return fail ("Guitar Pro " + ext.substring (3).toUpperCase()
-                     + " files aren't supported yet. Open the file in Guitar Pro, TuxGuitar or MuseScore and save it as .gp or MusicXML.");
+    if (ext == ".gpx")
+        return fail ("Guitar Pro 6 (.gpx) files aren't supported yet. Open the file in Guitar Pro, TuxGuitar or MuseScore and save it as .gp, .gp5 or MusicXML.");
 
     juce::MemoryBlock data;
 
@@ -859,7 +828,11 @@ LoadResult loadFile (const juce::File& file)
 
     LoadResult result;
 
-    if (isZip)
+    if (data.getSize() > 20 && juce::String (bytes + 1, 18) == "FICHIER GUITAR PRO")
+    {
+        result = parseGuitarProBinary (data.getData(), data.getSize());
+    }
+    else if (isZip)
     {
         juce::MemoryInputStream stream (data, false);
         juce::ZipFile zip (stream);
@@ -901,15 +874,14 @@ LoadResult loadFile (const juce::File& file)
         const auto text = data.toString();
 
         if (text.startsWith ("BCFZ") || text.startsWith ("BCFS"))
-            return fail ("Guitar Pro 6 files aren't supported yet. Save it as .gp or MusicXML.");
+            return fail ("Guitar Pro 6 (.gpx) files aren't supported yet. Save it as .gp, .gp5 or MusicXML.");
 
         if (text.contains ("<GPIF"))
             result = parseGpif (text);
         else if (text.contains ("score-partwise") || text.contains ("score-timewise"))
             result = parseMusicXml (text);
         else
-            return fail ("This doesn't look like a Guitar Pro 7/8 or MusicXML file. "
-                         "Older Guitar Pro files (.gp3, .gp4, .gp5, .gpx) aren't supported yet.");
+            return fail ("This doesn't look like a Guitar Pro or MusicXML file.");
     }
 
     if (result.ok() && result.song.title.isEmpty())

@@ -113,6 +113,10 @@ namespace tab
     bool fingerPitch (const std::vector<int>& tuning, int capo, int midiNote, int nearFret,
                       int& string, int& fret);
 
+    /** Sorts a bar's beats by position and joins beats from different voices
+        that start together, dropping notes that appear twice. */
+    void mergeVoices (Bar&);
+
     /** Note name such as "E" or "A#" for a MIDI note, used for string labels. */
     juce::String noteName (int midiNote);
 }

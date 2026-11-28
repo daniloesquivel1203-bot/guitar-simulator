@@ -9,9 +9,9 @@
     - MusicXML (.musicxml, .xml) and compressed MusicXML (.mxl). Parts written
       as tab keep their strings and frets; parts written only as notes get a
       string and fret picked for each note.
+    - Guitar Pro 3, 4 and 5 (.gp3, .gp4, .gp5), the older binary formats.
 
-    Not yet: Guitar Pro 3 to 6 (.gp3, .gp4, .gp5, .gpx), which use older
-    binary formats.
+    Not yet: Guitar Pro 6 (.gpx), which is compressed in its own way.
 */
 namespace tab
 {
@@ -31,6 +31,9 @@ namespace tab
 
     /** Reads the text of a score.gpif file. */
     LoadResult parseGpif (const juce::String& xml);
+
+    /** Reads a Guitar Pro 3, 4 or 5 file from memory. */
+    LoadResult parseGuitarProBinary (const void* data, size_t size);
 
     /** Reads the text of an uncompressed MusicXML file (score-partwise). */
     LoadResult parseMusicXml (const juce::String& xml);

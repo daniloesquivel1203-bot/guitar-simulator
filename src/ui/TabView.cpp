@@ -11,6 +11,7 @@ constexpr int labelWidth = 34;
 constexpr float topMargin = 64.0f;    // room for section names, palm mutes and bar numbers
 constexpr float stemLength = 18.0f;
 constexpr float stemGap = 10.0f;
+constexpr float barLineGap = 12.0f;
 
 constexpr double eps = 1.0e-6;
 
@@ -136,7 +137,8 @@ void TabView::paint (juce::Graphics& g)
     for (auto it = firstBar; it != order->end() && it->startBeat <= lastVisible; ++it)
     {
         const auto& mb = song->masterBars[(size_t) it->masterBar];
-        const float barX = xForBeat (it->startBeat);
+        // The bar line sits a little before the bar's first note, so the note isn't drawn on it.
+        const float barX = xForBeat (it->startBeat) - barLineGap;
 
         // Bar line, number and section name
         g.setColour (juce::Colours::white.withAlpha (0.55f));

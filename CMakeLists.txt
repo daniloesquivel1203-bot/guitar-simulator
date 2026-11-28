@@ -87,6 +87,7 @@ target_sources(GuitarSimulator
         src/engine/SignalChain.cpp
         src/engine/TabArrangement.cpp
         src/engine/TabFile.cpp
+        src/engine/TabGuitarProOld.cpp
         src/engine/TabSong.cpp
         src/engine/Tuner.cpp
         src/engine/effects/BlockDsp.cpp
@@ -174,6 +175,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             src/engine/SignalChain.cpp
             src/engine/TabArrangement.cpp
             src/engine/TabFile.cpp
+            src/engine/TabGuitarProOld.cpp
             src/engine/TabSong.cpp
             src/engine/Tuner.cpp
             src/engine/effects/BlockDsp.cpp

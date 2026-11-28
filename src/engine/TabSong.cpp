@@ -157,6 +157,43 @@ namespace tab
         return found;
     }
 
+    void mergeVoices (Bar& bar)
+    {
+        std::stable_sort (bar.beats.begin(), bar.beats.end(),
+                          [] (const Beat& a, const Beat& b) { return a.position < b.position; });
+
+        std::vector<Beat> merged;
+
+        for (auto& b : bar.beats)
+        {
+            if (merged.empty() || std::abs (merged.back().position - b.position) >= 1.0e-6)
+            {
+                merged.push_back (std::move (b));
+                continue;
+            }
+
+            auto& m = merged.back();
+
+            if (m.notes.empty())
+                m.length = b.length;
+            else if (! b.notes.empty())
+                m.length = juce::jmin (m.length, b.length);
+
+            for (const auto& n : b.notes)
+            {
+                const bool duplicate = std::any_of (m.notes.begin(), m.notes.end(), [&n] (const Note& o)
+                {
+                    return o.midiNote == n.midiNote && o.string == n.string && o.fret == n.fret;
+                });
+
+                if (! duplicate)
+                    m.notes.push_back (n);
+            }
+        }
+
+        bar.beats = std::move (merged);
+    }
+
     juce::String noteName (int midiNote)
     {
         static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };

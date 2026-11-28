@@ -294,8 +294,8 @@ void SongPanel::timerCallback()
 
     if (! session.isLoaded())
     {
-        statusLabel.setText ("Supports Guitar Pro 7 and 8 (.gp) and MusicXML. Older Guitar Pro files can be "
-                             "saved as .gp or MusicXML from Guitar Pro, TuxGuitar or MuseScore.",
+        statusLabel.setText ("Supports Guitar Pro 3, 4, 5, 7 and 8 (.gp3, .gp4, .gp5, .gp) and MusicXML. Guitar Pro 6 (.gpx) "
+                             "files can be saved as .gp5 or MusicXML from Guitar Pro, TuxGuitar or MuseScore.",
                              juce::dontSendNotification);
         return;
     }

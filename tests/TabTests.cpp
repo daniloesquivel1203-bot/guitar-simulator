@@ -434,3 +434,319 @@ TEST_CASE ("The band plays a song once at the song's own tempo and stops at the 
     CHECK (peak < 1.0f);
     band.collectGarbage();
 }
+
+//==============================================================================
+namespace
+{
+/** Writes a small song in the old binary Guitar Pro layout (3.00 or 5.00),
+    so the reader can be tested without shipping anyone's tab files. */
+struct OldGuitarProWriter
+{
+    explicit OldGuitarProWriter (int versionToUse) : version (versionToUse) {}
+
+    int version;
+    std::vector<juce::uint8> bytes;
+
+    void u8 (int x)     { bytes.push_back ((juce::uint8) (x & 0xff)); }
+    void i16 (int x)    { u8 (x); u8 (x >> 8); }
+    void i32 (int x)    { for (int i = 0; i < 4; ++i) u8 (x >> (8 * i)); }
+    void zeros (int n)  { for (int i = 0; i < n; ++i) u8 (0); }
+    void text (const std::string& s)  { for (char c : s) u8 ((juce::uint8) c); }
+
+    void byteLength (const std::string& s, int field)   { u8 ((int) s.size()); text (s); zeros (field - (int) s.size()); }
+    void intByte (const std::string& s)                 { i32 ((int) s.size() + 1); u8 ((int) s.size()); text (s); }
+    void intString (const std::string& s)               { i32 ((int) s.size()); text (s); }
+
+    bool v5() const   { return version >= 500; }
+
+    void header (int bpm)
+    {
+        byteLength (v5() ? "FICHIER GUITAR PRO v5.00" : "FICHIER GUITAR PRO v3.00", 30);
+
+        for (auto* s : { "Old Song", "", "Some Band", "", "" })
+            intByte (s);
+
+        if (v5())
+            intByte ("");   // music
+
+        intByte ("");       // copyright
+        intByte ("");       // tab
+        intByte ("");       // instructions
+        i32 (0);            // notice lines
+
+        if (! v5())
+            u8 (0);         // triplet feel
+
+        if (v5())
+        {
+            i32 (0);        // lyrics track
+            for (int i = 0; i < 5; ++i) { i32 (0); intString (""); }
+
+            zeros (28);
+            i16 (0);
+            for (int i = 0; i < 10; ++i) intByte ("");
+            intByte ("Moderate");
+        }
+
+        i32 (bpm);
+        i32 (0);            // key
+
+        if (v5())
+            u8 (0);         // octave
+
+        for (int ch = 0; ch < 64; ++ch)
+        {
+            i32 (ch == 0 ? 29 : 0);
+            zeros (8);
+        }
+
+        if (v5())
+        {
+            for (int i = 0; i < 19; ++i) i16 (-1);
+            zeros (4);
+        }
+    }
+
+    void masterBar (int flags, int numerator, int repeatPlays, const std::string& marker)
+    {
+        u8 (flags);
+        if (flags & 0x01) u8 (numerator);
+        if (flags & 0x02) u8 (4);
+        if (flags & 0x08) u8 (v5() ? repeatPlays : repeatPlays - 1);
+        if (flags & 0x20) { intByte (marker); zeros (4); }
+
+        if (v5())
+        {
+            if (flags & 0x03) zeros (4);
+            u8 (0);   // endings
+            u8 (0);   // triplet feel
+            u8 (0);
+        }
+    }
+
+    void track (const std::string& name, bool drums, std::vector<int> tuningHighToLow, int channel)
+    {
+        u8 (drums ? 1 : 0);
+        byteLength (name, 40);
+        i32 ((int) tuningHighToLow.size());
+        for (int i = 0; i < 7; ++i) i32 (i < (int) tuningHighToLow.size() ? tuningHighToLow[(size_t) i] : 0);
+        i32 (1);             // port
+        i32 (channel + 1);
+        i32 (channel + 2);
+        i32 (24);            // frets
+        i32 (0);             // capo
+        zeros (4);           // colour
+
+        if (v5())
+            zeros (45);
+    }
+
+    struct N { int fromTop; int fret; int type = 1; bool palmMute = false; };
+
+    /** One beat. duration: -1 half, 0 quarter, 1 eighth, 2 sixteenth. */
+    void beat (int duration, std::vector<N> notes, bool dotted = false, int tuplet = 0, int newTempo = -1)
+    {
+        int flags = (dotted ? 0x01 : 0) | (tuplet ? 0x20 : 0) | (newTempo > 0 ? 0x10 : 0) | (notes.empty() ? 0x40 : 0);
+        u8 (flags);
+        if (notes.empty()) u8 (0x02);   // a rest
+        u8 (duration);
+        if (tuplet) i32 (tuplet);
+
+        if (newTempo > 0)
+        {
+            u8 (0xff);                       // instrument unchanged
+            if (v5()) zeros (16);
+            for (int i = 0; i < 6; ++i) u8 (0xff);
+            if (v5()) intByte ("");
+            i32 (newTempo);
+            u8 (0);                          // over how many beats
+            if (version >= 400) u8 (0);
+            if (v5()) u8 (0xff);             // wah
+        }
+
+        int strings = 0;
+        for (auto& n : notes) strings |= 1 << (6 - n.fromTop);
+        u8 (strings);
+
+        std::sort (notes.begin(), notes.end(), [] (const N& a, const N& b) { return a.fromTop < b.fromTop; });
+
+        for (auto& n : notes)
+        {
+            const bool effects = n.palmMute && v5();
+            u8 (0x20 | (effects ? 0x08 : 0));
+            u8 (n.type);
+            u8 (n.fret);
+            if (v5()) u8 (0);
+
+            if (effects)
+            {
+                u8 (0);
+                u8 (0x02);   // palm mute
+            }
+        }
+
+        if (v5())
+            i16 (0);
+    }
+
+    void voiceStart (int beats)
+    {
+        if (v5()) u8 (0);
+        i32 (beats);
+    }
+
+    void voiceEnd()
+    {
+        if (v5()) i32 (0);   // empty second voice
+    }
+
+    std::vector<juce::uint8> song()
+    {
+        header (100);
+        i32 (3);   // bars
+        i32 (2);   // tracks
+        masterBar (0x01 | 0x02 | 0x04 | 0x20, 4, 0, "Verse");
+        masterBar (0x08, 4, 2, "");
+        masterBar (0x01, 3, 0, "");
+        track ("Lead", false, { 64, 59, 55, 50, 45, 40 }, 0);
+        track ("Drums", true, { 0, 0, 0, 0, 0, 0 }, 9);
+
+        auto drumBar = [this] (int beats)
+        {
+            voiceStart (beats);
+            for (int i = 0; i < beats; ++i) beat (0, { { 0, i % 2 == 0 ? 36 : 38 } });
+            voiceEnd();
+        };
+
+        // Bar 1
+        voiceStart (4);
+        beat (0, { { 5, 3 }, { 0, 0 } });
+        beat (1, { { 4, 5, 1, true } }, true);
+        beat (2, { { 3, 0, 3 } });
+        beat (-1, {});
+        voiceEnd();
+        drumBar (4);
+
+        // Bar 2: a half note tied into another
+        voiceStart (2);
+        beat (-1, { { 2, 2 } });
+        beat (-1, { { 2, 2, 2 } });
+        voiceEnd();
+        drumBar (4);
+
+        // Bar 3 (3/4): the tempo drops to 90 and three triplet quarters follow
+        voiceStart (4);
+        beat (0, { { 1, 1 } }, false, 3, 90);
+        beat (0, { { 1, 2 } }, false, 3);
+        beat (0, { { 1, 3 } }, false, 3);
+        beat (0, {});
+        voiceEnd();
+        drumBar (3);
+
+        return bytes;
+    }
+};
+
+void checkOldGuitarProSong (int version)
+{
+    OldGuitarProWriter writer (version);
+    const auto data = writer.song();
+    const auto result = tab::parseGuitarProBinary (data.data(), data.size());
+    INFO ("version " << version << ": " << result.error);
+    REQUIRE (result.ok());
+
+    const auto& song = result.song;
+    CHECK (song.title == "Old Song");
+    CHECK (song.artist == "Some Band");
+    CHECK_THAT (song.initialBpm, WithinAbs (100.0, 1e-9));
+    REQUIRE (song.tracks.size() == 2);
+    REQUIRE (song.masterBars.size() == 3);
+    CHECK (song.masterBars[0].section == "Verse");
+    CHECK (song.masterBars[0].repeatStart);
+    CHECK (song.masterBars[1].repeatCount == 2);
+    CHECK_THAT (song.masterBars[2].length, WithinAbs (3.0, 1e-9));
+
+    const auto& lead = song.tracks[0];
+    CHECK (lead.name == "Lead");
+    CHECK (lead.midiProgram == 29);
+    CHECK (lead.tuning == std::vector<int> { 40, 45, 50, 55, 59, 64 });
+
+    const auto& bar1 = lead.bars[0].beats;
+    REQUIRE (bar1.size() == 4);
+    REQUIRE (bar1[0].notes.size() == 2);
+    CHECK (bar1[0].notes[0].string == 5);   // high E, written first
+    CHECK (bar1[0].notes[0].midiNote == 64);
+    CHECK (bar1[0].notes[1].string == 0);
+    CHECK (bar1[0].notes[1].fret == 3);
+    CHECK (bar1[0].notes[1].midiNote == 43);
+    CHECK_THAT (bar1[1].length, WithinAbs (0.75, 1e-9));
+    CHECK (bar1[1].notes[0].string == 1);
+    CHECK (bar1[1].notes[0].palmMuted == (version >= 500));
+    CHECK_THAT (bar1[2].position, WithinAbs (1.75, 1e-9));
+    CHECK (bar1[2].notes[0].dead);
+    CHECK (bar1[3].notes.empty());
+
+    const auto& bar2 = lead.bars[1].beats;
+    REQUIRE (bar2.size() == 2);
+    CHECK (bar2[1].notes[0].tiedFromPrevious);
+    CHECK (bar2[1].notes[0].fret == 2);
+
+    const auto& bar3 = lead.bars[2].beats;
+    REQUIRE (bar3.size() == 4);
+    CHECK_THAT (bar3[1].position, WithinAbs (2.0 / 3.0, 1e-9));
+    CHECK_THAT (bar3[3].position, WithinAbs (2.0, 1e-9));
+    REQUIRE (song.masterBars[2].tempoChanges.size() == 1);
+    CHECK_THAT (song.masterBars[2].tempoChanges[0].bpm, WithinAbs (90.0, 1e-9));
+
+    const auto& drums = song.tracks[1];
+    CHECK (drums.percussion);
+    CHECK_FALSE (drums.hasTab());
+    REQUIRE (drums.bars[0].beats.size() == 4);
+    CHECK (drums.bars[0].beats[0].notes[0].midiNote == 36);
+    CHECK (drums.bars[0].beats[1].notes[0].midiNote == 38);
+
+    std::vector<int> bars;
+
+    for (auto& p : tab::playOrder (song))
+        bars.push_back (p.masterBar);
+
+    CHECK (bars == std::vector<int> { 0, 1, 0, 1, 2 });
+}
+}
+
+TEST_CASE ("Guitar Pro 3 and 5 files are read", "[tab]")
+{
+    checkOldGuitarProSong (300);
+    checkOldGuitarProSong (500);
+}
+
+TEST_CASE ("Damaged or cut-off Guitar Pro files give an error, not a crash", "[tab]")
+{
+    OldGuitarProWriter writer (500);
+    auto data = writer.song();
+
+    for (size_t keep : { (size_t) 10, (size_t) 200, data.size() / 2, data.size() - 3 })
+        CHECK_FALSE (tab::parseGuitarProBinary (data.data(), keep).ok());
+
+    // Nonsense counts are refused rather than trusted.
+    std::vector<juce::uint8> junk (data.begin(), data.end());
+
+    for (size_t i = 900; i < junk.size(); i += 7)
+        junk[i] = 0xff;
+
+    const auto result = tab::parseGuitarProBinary (junk.data(), junk.size());
+    CHECK ((! result.ok() || ! result.song.isEmpty()));
+}
+
+TEST_CASE ("Old Guitar Pro files are recognised by loadFile whatever their name", "[tab]")
+{
+    OldGuitarProWriter writer (500);
+    const auto data = writer.song();
+    const auto file = juce::File::createTempFile (".tab");
+    file.replaceWithData (data.data(), data.size());
+
+    const auto result = tab::loadFile (file);
+    CHECK (result.ok());
+    CHECK (result.song.title == "Old Song");
+    file.deleteFile();
+}
