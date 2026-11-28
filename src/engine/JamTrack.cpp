@@ -110,7 +110,7 @@ void JamTrack::swapArrangement() noexcept
     bass.setUpright (current->uprightBass);
     organ.setPercussive (current->percussiveOrgan);
 
-    if (running && position >= 0.0)
+    if (running && position >= startBeat)
         seekTo (std::fmod (position, current->lengthBeats));
     else if (running)
         seekTo (position);
@@ -124,7 +124,8 @@ void JamTrack::seekTo (double beat) noexcept
     if (current == nullptr)
         return;
 
-    const auto target = juce::jmax (0.0, beat);
+    // During the count-in, the band is waiting to come in at startBeat.
+    const auto target = beat < startBeat ? startBeat : beat;
     const auto it = std::lower_bound (current->events.begin(), current->events.end(), target,
                                       [] (const jam::NoteEvent& e, double b) { return e.beat < b; });
     cursor = (size_t) std::distance (current->events.begin(), it);
@@ -148,10 +149,14 @@ void JamTrack::applyRequests() noexcept
             fade = 1.0f;
             stopping = false;
             running = true;
-            seekTo (requestedCountIn.load() ? -(double) countInBeats : 0.0);
+        {
+            const auto from = current != nullptr && requestedFromBeat.load() < current->lengthBeats ? requestedFromBeat.load() : 0.0;
+            startBeat = from;
+            seekTo (requestedCountIn.load() ? from - (double) countInBeats : from);
             playing.store (true);
             justStarted.store (true);
             break;
+        }
 
         case Request::stop:
             if (running)
@@ -204,12 +209,12 @@ void JamTrack::fire (const jam::NoteEvent& e, double samplesPerBeat) noexcept
 void JamTrack::fireEvents (double from, double to, double samplesPerBeat) noexcept
 {
     // The count-in: a stick click on each beat before the loop starts.
-    if (from < 0.0)
-        for (auto beat = std::ceil (from); beat < juce::jmin (to, 0.0); beat += 1.0)
+    if (from < startBeat)
+        for (auto beat = std::ceil (from - startBeat); beat < juce::jmin (to - startBeat, 0.0); beat += 1.0)
             if (enabled[(size_t) Instrument::drums].load (std::memory_order_relaxed))
                 drums.trigger (jam::Drum::sideStick, beat <= -(double) countInBeats ? 1.0f : 0.8f);
 
-    if (to <= 0.0 || current == nullptr || current->lengthBeats <= 0.0)
+    if (to <= startBeat || current == nullptr || current->lengthBeats <= 0.0)
     {
         position = to;
         return;
@@ -240,6 +245,7 @@ void JamTrack::fireEvents (double from, double to, double samplesPerBeat) noexce
         // Round to the top of the loop.
         to -= length;
         cursor = 0;
+        startBeat = 0.0;
 
         if (to <= 0.0)
             break;
