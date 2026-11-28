@@ -280,7 +280,7 @@ void SongPanel::sendToBand (bool restart)
     session.handedToBand = true;
 
     if (restart)
-        band.start (true);   // TODO start from session.startBeat once JamTrack can
+        band.start (true, session.startBeat);
 }
 
 void SongPanel::chooseStart (double beat)

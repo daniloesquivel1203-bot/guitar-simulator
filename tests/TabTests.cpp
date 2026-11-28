@@ -750,3 +750,73 @@ TEST_CASE ("Old Guitar Pro files are recognised by loadFile whatever their name"
     CHECK (result.song.title == "Old Song");
     file.deleteFile();
 }
+
+//==============================================================================
+#include "ui/TabView.h"
+
+TEST_CASE ("The tab page wraps bars onto lines and a click picks the nearest note", "[tab]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+
+    tab::Song song;
+    tab::Track t;
+    t.tuning = { 40, 45, 50, 55, 59, 64 };
+
+    for (int b = 0; b < 24; ++b)
+    {
+        song.masterBars.push_back ({});
+        tab::Bar bar;
+
+        for (int i = 0; i < 8; ++i)
+            bar.beats.push_back ({ i * 0.5, 0.5, { tab::Note { 0, i, 40 + i } } });
+
+        t.bars.push_back (bar);
+    }
+
+    song.tracks.push_back (t);
+    const auto order = tab::playOrder (song);
+
+    TabView view;
+    view.setSize (900, 400);
+    view.setSong (&song, &order, 0);
+
+    CHECK (view.getNumLines() > 3);
+    CHECK (view.getNumLines() < 24);
+
+    // Every note's own spot maps back to that note.
+    for (double beat : { 0.0, 0.5, 3.5, 4.0, 37.0, 95.5 })
+    {
+        const auto p = view.pagePointForBeat (beat);
+        CHECK_THAT (view.beatAtPagePoint (p), WithinAbs (beat, 1e-9));
+        CHECK_THAT (view.beatAtPagePoint (p.translated (4.0f, 10.0f)), WithinAbs (beat, 1e-9));
+    }
+
+    // Later beats are further down the page or further right on the same line.
+    const auto a = view.pagePointForBeat (10.0);
+    const auto b = view.pagePointForBeat (60.0);
+    CHECK (b.y > a.y);
+
+    int chosen = -1;
+    view.onStartChosen = [&chosen] (double beat) { chosen = (int) beat; };
+    view.setStart (12.0);
+    CHECK_THAT (view.getStart(), WithinAbs (12.0, 1e-9));
+}
+
+TEST_CASE ("The band can start a song part-way through", "[tab]")
+{
+    const auto song = tab::parseGpif (gpif).song;
+    const auto order = tab::playOrder (song);
+
+    JamTrack band;
+    band.prepare (48000.0);
+    band.setArrangement (tab::arrangeSong (song, order, {}));
+    band.start (false, 16.0);   // bar 3, after the repeat, at 90 BPM
+
+    std::vector<float> left (256), right (256);
+
+    for (int done = 0; done < 48000; done += 256)
+        band.process (left.data(), right.data(), 256, 120.0);
+
+    // One second at 90 BPM is 1.5 beats.
+    CHECK_THAT (band.getPositionBeats(), WithinAbs (17.5, 0.1));
+}

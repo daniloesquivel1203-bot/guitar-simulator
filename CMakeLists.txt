@@ -178,6 +178,8 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             src/engine/TabGuitarProOld.cpp
             src/engine/TabSong.cpp
             src/engine/Tuner.cpp
+            src/ui/TabView.cpp
+            src/ui/Theme.cpp
             src/engine/effects/BlockDsp.cpp
             src/engine/effects/CustomPedal.cpp
             src/engine/effects/PatchPedal.cpp
@@ -227,6 +229,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             juce::juce_audio_basics
             juce::juce_audio_formats
             juce::juce_dsp
+            juce::juce_gui_basics
             Catch2::Catch2WithMain
             nam_core
         PUBLIC
