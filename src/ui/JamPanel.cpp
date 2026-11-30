@@ -1,8 +1,6 @@
 #include "JamPanel.h"
 
 #include "Dialogs.h"
-
-#include "PracticePanel.h"
 #include "Theme.h"
 
 using namespace jam;
@@ -18,6 +16,14 @@ const char* const masterKey = "jam.masterDb";
 const char* const lockKey = "jam.loopLock";
 const char* const loopBarsKey = "jam.loopBars";
 const char* const soundFontKey = "jam.soundFont";
+
+// The metronome and looper settings keep the names from the old Practice panel,
+// so nothing set there is lost.
+const char* const bpmKey = "practice.bpm";
+const char* const beatsKey = "practice.beatsPerBar";
+const char* const clickVolumeKey = "practice.clickVolumeDb";
+const char* const accentKey = "practice.accent";
+const char* const loopLevelKey = "practice.loopLevelDb";
 constexpr int loadSoundId = 1000;
 constexpr int openFolderId = 1001;
 
@@ -109,8 +115,39 @@ void JamPanel::applySettings (AudioEngine& engine)
     engine.getPractice().setLockedLoopBars (settings.getIntValue (loopBarsKey, 0));
 
     // The band follows the metronome's tempo, so bring back the last one used.
-    if (settings.containsKey ("practice.bpm"))
-        engine.getPractice().getMetronome().setBpm (settings.getDoubleValue ("practice.bpm"));
+    auto& metronome = engine.getPractice().getMetronome();
+    metronome.setBpm (settings.getDoubleValue (bpmKey, 100.0));
+    metronome.setBeatsPerBar (settings.getIntValue (beatsKey, 4));
+    metronome.setVolumeDb ((float) settings.getDoubleValue (clickVolumeKey, -12.0));
+    metronome.setAccentFirstBeat (settings.getBoolValue (accentKey, true));
+    engine.getPractice().getLooper().setLevelDb ((float) settings.getDoubleValue (loopLevelKey, 0.0));
+}
+
+void JamPanel::setTempo (AudioEngine& engine, double newBpm)
+{
+    auto& metronome = engine.getPractice().getMetronome();
+    metronome.setBpm (newBpm);
+    engine.getSettings().setValue (bpmKey, metronome.getBpm());
+}
+
+juce::File JamPanel::getRecordingsFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+        .getChildFile ("Guitar Simulator")
+        .getChildFile ("Recordings");
+}
+
+bool JamPanel::isAnythingRunning (AudioEngine& engine)
+{
+    auto& tools = engine.getPractice();
+    const auto loopState = tools.getLooper().getState();
+
+    return isBusy (engine)
+           || tools.getMetronome().isRunning()
+           || tools.getRecorder().isRecording()
+           || loopState == Looper::State::recording
+           || loopState == Looper::State::playing
+           || loopState == Looper::State::overdubbing;
 }
 
 JamPanel::JamPanel (AudioEngine& engineToUse)
@@ -151,7 +188,7 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     bpm.setValue (engine.getPractice().getMetronome().getBpm(), juce::dontSendNotification);
     bpm.setTooltip ("Tempo in beats per minute, shared with the metronome and synced delays. "
                     "Drag, or click the number to type one.");
-    bpm.onValueChange = [this] { PracticePanel::setTempo (engine, bpm.getValue()); };
+    bpm.onValueChange = [this] { setTempo (engine, bpm.getValue()); };
     addAndMakeVisible (bpm);
 
     tapButton.setTooltip ("Tap along with the beat, four times or more, to set the tempo.");
@@ -178,8 +215,6 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     styleBox.onChange = [this] { chooseStyle (styleBox.getSelectedId() - 1); };
     addAndMakeVisible (styleBox);
 
-    styleNoteLabel (styleNote);
-    addAndMakeVisible (styleNote);
 
     for (int pc = 0; pc < 12; ++pc)
         rootBox.addItem (noteName (pc, false) + (noteName (pc, false) != noteName (pc, true) ? "/" + noteName (pc, true) : juce::String()), pc + 1);
@@ -269,11 +304,66 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     };
     addAndMakeVisible (master);
 
-    styleNoteLabel (mixNote);
-    mixNote.setText ("The band is heard and goes into recorded takes, but loops hold only your guitar.\n"
-                     "Each loop layer has its own lane under the chords: press its x to drop it.",
-                     juce::dontSendNotification);
-    addAndMakeVisible (mixNote);
+    // Loop playback level
+    styleCaption (loopLevelLabel);
+    addAndMakeVisible (loopLevelLabel);
+    styleLevelSlider (loopLevel, engine.getPractice().getLooper().getLevelDb(), 0.0);
+    loopLevel.setRange (Looper::minLevelDb, Looper::maxLevelDb, 0.5);
+    loopLevel.setValue (engine.getPractice().getLooper().getLevelDb(), juce::dontSendNotification);
+    loopLevel.setTooltip ("How loud your loops play back. Loops hold only your guitar, not the band.");
+    loopLevel.onValueChange = [this]
+    {
+        engine.getPractice().getLooper().setLevelDb ((float) loopLevel.getValue());
+        engine.getSettings().setValue (loopLevelKey, loopLevel.getValue());
+    };
+    addAndMakeVisible (loopLevel);
+
+    // Metronome: its own on/off and level, like a band member. It is never recorded or looped.
+    {
+        auto& metronome = engine.getPractice().getMetronome();
+
+        clickButton.setToggleState (metronome.isRunning(), juce::dontSendNotification);
+        clickButton.setTooltip ("Starts or stops the click, with or without the band. It is never recorded or looped.");
+        clickButton.onClick = [this]
+        {
+            engine.getPractice().getMetronome().setRunning (clickButton.getToggleState());
+            clickVolume.setEnabled (clickButton.getToggleState());
+        };
+        addAndMakeVisible (clickButton);
+
+        styleLevelSlider (clickVolume, metronome.getVolumeDb(), -12.0);
+        clickVolume.setRange (Metronome::minVolumeDb, Metronome::maxVolumeDb, 0.5);
+        clickVolume.setValue (metronome.getVolumeDb(), juce::dontSendNotification);
+        clickVolume.setEnabled (metronome.isRunning());
+        clickVolume.setTooltip ("How loud the click is. Double-click to reset.");
+        clickVolume.onValueChange = [this]
+        {
+            engine.getPractice().getMetronome().setVolumeDb ((float) clickVolume.getValue());
+            engine.getSettings().setValue (clickVolumeKey, clickVolume.getValue());
+        };
+        addAndMakeVisible (clickVolume);
+
+        for (int beats = 1; beats <= Metronome::maxBeatsPerBar; ++beats)
+            beatsPerBar.addItem (juce::String (beats) + (beats == 1 ? " beat" : " beats"), beats);
+
+        beatsPerBar.setSelectedId (metronome.getBeatsPerBar(), juce::dontSendNotification);
+        beatsPerBar.setTooltip ("Beats in each bar of the click. The band always plays four to a bar.");
+        beatsPerBar.onChange = [this]
+        {
+            engine.getPractice().getMetronome().setBeatsPerBar (beatsPerBar.getSelectedId());
+            engine.getSettings().setValue (beatsKey, beatsPerBar.getSelectedId());
+        };
+        addAndMakeVisible (beatsPerBar);
+
+        accent.setToggleState (metronome.getAccentFirstBeat(), juce::dontSendNotification);
+        accent.setTooltip ("Plays a higher click on the first beat of each bar.");
+        accent.onClick = [this]
+        {
+            engine.getPractice().getMetronome().setAccentFirstBeat (accent.getToggleState());
+            engine.getSettings().setValue (accentKey, accent.getToggleState());
+        };
+        addAndMakeVisible (accent);
+    }
 
     styleBox.setSelectedId ((int) style + 1, juce::dontSendNotification);
     rootBox.setSelectedId (key.root + 1, juce::dontSendNotification);
@@ -354,6 +444,15 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     recordTime.setFont (juce::FontOptions (20.0f, juce::Font::bold));
     recordTime.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (recordTime);
+
+    openFolderButton.setTooltip ("Opens " + getRecordingsFolder().getFullPathName() + ", where takes are saved.");
+    openFolderButton.onClick = []
+    {
+        const auto folder = getRecordingsFolder();
+        folder.createDirectory();
+        folder.startAsProcess();
+    };
+    addAndMakeVisible (openFolderButton);
 
     refreshLooper();
     refreshRecorder();
@@ -555,7 +654,7 @@ void JamPanel::toggleRecording()
     else
     {
         const auto name = "Jam " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
-        const auto error = recorder.start (PracticePanel::getRecordingsFolder(), name);
+        const auto error = recorder.start (getRecordingsFolder(), name);
 
         if (error.isNotEmpty())
             dialogs::showMessage ("Could not start recording", error);
@@ -972,7 +1071,7 @@ void JamPanel::refreshTransport()
 void JamPanel::refreshInfo()
 {
     const auto& info = getStyleInfo (style);
-    styleNote.setText (info.description, juce::dontSendNotification);
+    styleBox.setTooltip (info.description);
 
     juce::String text = "Scales to play over this:\n";
 
@@ -989,6 +1088,14 @@ void JamPanel::timerCallback()
     refreshRecorder();
     repaint (loopBarArea);
     layersView.repaint();
+
+    const auto clicking = engine.getPractice().getMetronome().isRunning();
+
+    if (clickButton.getToggleState() != clicking)
+    {
+        clickButton.setToggleState (clicking, juce::dontSendNotification);
+        clickVolume.setEnabled (clicking);
+    }
 
     const auto tempo = engine.getPractice().getMetronome().getBpm();
 
@@ -1113,11 +1220,10 @@ void JamPanel::resized()
         labelled (styleLabel, styleBox, nullptr);
         labelled (keyLabel, rootBox, &modeBox);
         labelled (progressionLabel, progressionBox, nullptr);
-        styleNote.setBounds (area.removeFromTop (30));
-        area.removeFromTop (gap);
+        area.removeFromTop (4);
 
         // The scales to play over the key, under the setup.
-        scales.setBounds (area.removeFromTop (juce::jmin (area.getHeight(), 96)));
+        scales.setBounds (area);
     }
 
     // Chords
@@ -1143,19 +1249,37 @@ void JamPanel::resized()
             area.removeFromTop (2);
         }
 
-        area.removeFromTop (gap);
-        auto row = area.removeFromTop (rowHeight);
-        masterLabel.setBounds (row.removeFromLeft (48));
-        master.setBounds (row);
+        area.removeFromTop (4);
+        const auto levelRow = [&] (juce::Label& label, juce::Slider& slider)
+        {
+            auto row = area.removeFromTop (rowHeight - 4);
+            label.setBounds (row.removeFromLeft (48));
+            slider.setBounds (row);
+            area.removeFromTop (2);
+        };
+
+        levelRow (masterLabel, master);
+        levelRow (loopLevelLabel, loopLevel);
         area.removeFromTop (gap);
 
+        // The metronome, laid out like a band member, with its bar settings under it.
+        clickButton.setBounds (area.removeFromTop (rowHeight - 6));
+        clickVolume.setBounds (area.removeFromTop (rowHeight - 6));
+        area.removeFromTop (2);
+        auto beatsRow = area.removeFromTop (rowHeight - 4);
+        accent.setBounds (beatsRow.removeFromRight (juce::jmin (90, beatsRow.getWidth() / 2)));
+        beatsRow.removeFromRight (4);
+        beatsPerBar.setBounds (beatsRow);
+
+        // Take recording at the bottom.
+        auto folderRow = area.removeFromBottom (24);
+        openFolderButton.setBounds (folderRow);
+        area.removeFromBottom (4);
         recordArea = area.removeFromBottom (30);
         auto record = recordArea;
-        recordTime.setBounds (record.removeFromRight (64));
-        record.removeFromRight (gap);
+        recordTime.setBounds (record.removeFromRight (58));
+        record.removeFromRight (4);
         recordButton.setBounds (record);
-        area.removeFromBottom (gap);
-        mixNote.setBounds (area);
     }
 
     layoutLoopStrip();

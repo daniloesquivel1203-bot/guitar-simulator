@@ -72,7 +72,6 @@ private:
     SlotButton slotAButton { "A" }, slotBButton { "B" };
     void showSlotMenu (juce::Component& target);
     juce::TextButton tunerButton { "Tuner" };
-    juce::TextButton practiceButton { "Practice" };
     juce::TextButton jamButton { "Jam" };
     juce::TextButton songsButton { "Songs" };
     juce::TextButton settingsButton { "Audio settings" };
@@ -92,7 +91,6 @@ private:
     void selectBlock (int index);
     void selectAmp();
     void showTuner();
-    void showPractice();
     void showJam();
     void showSongs();
     void showAddMenu (juce::Rectangle<int> screenArea);
@@ -124,7 +122,6 @@ private:
     Parameter* selectedBlock = nullptr;
     Parameter* panelBlock = nullptr;
     bool showingTuner = false;
-    bool showingPractice = false;
     bool showingJam = false;
     bool showingSongs = false;
     SongSession songSession;   // the loaded song outlives its panel

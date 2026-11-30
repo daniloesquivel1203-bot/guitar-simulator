@@ -121,7 +121,6 @@ target_sources(GuitarSimulator
         src/ui/PedalTray.cpp
         src/ui/JamPanel.cpp
         src/ui/LooperLayersView.cpp
-        src/ui/PracticePanel.cpp
         src/ui/PresetBar.cpp
         src/ui/SongPanel.cpp
         src/ui/TabView.cpp

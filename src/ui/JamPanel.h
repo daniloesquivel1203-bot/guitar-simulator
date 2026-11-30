@@ -4,9 +4,10 @@
 #include "LooperLayersView.h"
 #include "TonePanels.h"
 
-/** Jam tracks: pick a style, a key and a chord progression, and a backing band
-    plays it on a loop while you play over it. The band keeps playing when the
-    panel is closed. */
+/** Jam tracks and the practice tools: pick a style, a key and a chord
+    progression, and a backing band plays it on a loop while you play over it.
+    The metronome, the looper and the take recorder live here too. All of them
+    keep running when the panel is closed. */
 class JamPanel final : public TonePanel,
                        private juce::Timer
 {
@@ -18,8 +19,19 @@ public:
     void resized() override;
     void refreshPower() override {}
 
-    /** Restores the band's mix from the settings file. Call once at start-up. */
+    /** Restores the band's mix, the metronome and the looper level from the
+        settings file. Call once at start-up. */
     static void applySettings (AudioEngine&);
+
+    /** Sets the metronome's tempo, which the band and synced delays follow, and remembers it. */
+    static void setTempo (AudioEngine&, double bpm);
+
+    /** Where takes are saved: Documents\Guitar Simulator\Recordings. */
+    static juce::File getRecordingsFolder();
+
+    /** True while the band, the metronome, the looper or the recorder is
+        running, so the header can show it when the panel is closed. */
+    static bool isAnythingRunning (AudioEngine&);
 
     /** True while a jam (not a song) is playing. */
     static bool isBusy (AudioEngine& engine)
@@ -104,7 +116,6 @@ private:
     juce::TextButton tapButton { "Tap" };
     juce::Label styleLabel { {}, "Style" }, keyLabel { {}, "Key" }, progressionLabel { {}, "Chords" };
     juce::ComboBox styleBox, rootBox, modeBox, progressionBox;
-    juce::Label styleNote;
 
     // Chords
     ChordChart chart { *this };
@@ -120,7 +131,14 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Label masterLabel { {}, "Band" };
     juce::Slider master;
-    juce::Label mixNote;
+    juce::Label loopLevelLabel { {}, "Loops" };
+    juce::Slider loopLevel;
+
+    // Metronome
+    juce::ToggleButton clickButton { "Metronome" };
+    juce::Slider clickVolume;
+    juce::ComboBox beatsPerBar;
+    juce::ToggleButton accent { "Accent 1" };
 
     // Loops (under the chords) and take recording (under the mix): the same
     // looper and recorder as the Practice panel
@@ -135,6 +153,7 @@ private:
     LooperLayersView layersView { engine.getPractice().getLooper() };   // one lane per layer, each with an x to remove it
     juce::TextButton recordButton { "Record take" };
     juce::Label recordTime;
+    juce::TextButton openFolderButton { "Open folder" };
 
     std::vector<int> presetIndexes;   // progression box item -> getProgressionPresets() index
     int shownSlot = -2;
