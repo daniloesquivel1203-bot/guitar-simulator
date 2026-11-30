@@ -633,6 +633,40 @@ TEST_CASE ("locked, Record loop starts the band and records from its first bar")
     CHECK (std::abs (tools.getLooper().getLength() - (int) (2.0 * rate)) <= block);
 }
 
+TEST_CASE ("locked, Overdub starts and stops on bar lines")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.getMetronome().setBpm (120.0);
+    tools.setLockedLoopBars (1);
+    tools.getJamTrack().setArrangement (arrangement (Style::rock));
+    tools.getJamTrack().start (false);
+    runTools (tools, 0.1);
+
+    // A one-bar (2 s) loop from the bar at 2 s, closing at 4 s.
+    tools.pressLooperMain();
+    runTools (tools, 4.2);
+    REQUIRE (tools.getLooper().getState() == Looper::State::playing);
+
+    // Pressed mid-bar at 4.2 s: waits for the bar at 6 s.
+    tools.pressLooperOverdub();
+    CHECK (tools.isLooperWaitingForBar());
+    runTools (tools, 1.6);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    runTools (tools, 0.4);
+    CHECK (tools.getLooper().getState() == Looper::State::overdubbing);
+    CHECK (! tools.isLooperWaitingForBar());
+
+    // Pressed again mid-bar at 7.3 s: it keeps going until the bar at 8 s.
+    runTools (tools, 1.0);
+    tools.pressLooperOverdub();
+    runTools (tools, 0.5);
+    CHECK (tools.getLooper().getState() == Looper::State::overdubbing);
+    runTools (tools, 0.4);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    CHECK (tools.getLooper().getNumLayers() == 2);
+}
+
 TEST_CASE ("stopping the band before it comes in forgets the Record loop press")
 {
     PracticeTools tools;

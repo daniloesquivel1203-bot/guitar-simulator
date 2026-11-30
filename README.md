@@ -161,7 +161,8 @@ something is still on.
   ticked, **Record loop** starts on the next bar (and if the band isn't
   playing, starts the band and records from its first bar, after the
   count-in) and stops by itself after the whole progression (or 1, 2, 4 or
-  8 bars), so the loop stays in time with the band. Untick **Lock to
+  8 bars), so the loop stays in time with the band. **Overdub** waits for
+  the next bar line too, both to start and to stop. Untick **Lock to
   bars** to start and stop it yourself. Loops hold only your guitar.
   **Record take**, under the mix, saves two files in
   `Documents\Guitar Simulator\Recordings` (**Open folder** opens it): the
