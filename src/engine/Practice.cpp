@@ -229,8 +229,11 @@ bool Looper::needsFreeSlot (const Message& message) const noexcept
     if (message.command == Command::main)
         return current == State::empty;
 
+    // During an overdub, a new layer needs a slot unless the current one
+    // recorded nothing and is handed back.
     return message.command == Command::overdub
-           && (current == State::recording || current == State::playing || current == State::stopped);
+           && (current == State::recording || current == State::playing || current == State::stopped
+               || (current == State::overdubbing && overdubWrote));
 }
 
 void Looper::doBackgroundWork() noexcept
@@ -374,8 +377,10 @@ void Looper::handle (const Message& message) noexcept
             }
             else if (current == State::overdubbing)
             {
+                // Each press starts a new layer: the one being recorded is kept
+                // and the next begins straight away. Record loop or Stop ends it.
                 finishOverdub();
-                state.store (State::playing);
+                beginOverdub();
             }
             else if (current == State::stopped)
             {
@@ -973,7 +978,8 @@ void PracticeTools::pressLooperMain (bool countIn)
     }
 
     const bool lockable = lockToBand.load() && jamTrack.isPlaying()
-                          && (state == Looper::State::empty || lockedRecording.load());
+                          && (state == Looper::State::empty || lockedRecording.load()
+                              || state == Looper::State::overdubbing);
 
     if (lockable)
     {
@@ -1070,10 +1076,32 @@ void PracticeTools::runLooper (float* left, float* right, int numSamples) noexce
         }
         else if (overdubQueued.exchange (false))
         {
-            // Overdubs start and stop on bar lines too.
+            // Overdubs start on bar lines too. Each one is a new layer that
+            // records one pass of the loop; pressing again during one starts
+            // the next layer at the bar line.
             split = bar;
             splitIsOverdub = true;
+            const auto barSamples = 4.0 * 60.0 / juce::jmax (20.0, metronome.getBpm()) * looper.getSampleRate();
+            overdubBarsWanted = juce::jmax (1, juce::roundToInt (looper.getLength() / barSamples));
+            overdubBars = 0;
+            lockedOverdub = true;
         }
+        else if (lockedOverdub)
+        {
+            if (looper.getState() != Looper::State::overdubbing)
+            {
+                lockedOverdub = false;
+            }
+            else if (++overdubBars >= overdubBarsWanted)
+            {
+                split = bar;
+                lockedOverdub = false;
+            }
+        }
+    }
+    else
+    {
+        lockedOverdub = lockedOverdub && looper.getState() == Looper::State::overdubbing;
     }
 
     if (split < 0 || split >= numSamples)
