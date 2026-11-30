@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../engine/AudioEngine.h"
+#include "../engine/JamSetup.h"
 #include "LooperLayersView.h"
 #include "TonePanels.h"
 
@@ -109,6 +110,18 @@ private:
 
     static constexpr int maxSections = 6;
     static constexpr int endingTag = -1;
+
+    // Saved jams
+    jam::JamSetup captureSetup() const;
+    void applySetup (const jam::JamSetup&);
+    void refreshJamsBox();
+    void chooseJam();
+    void saveJam (const juce::String& name);
+    void saveJamAs();
+
+    juce::ComboBox jamsBox;
+    juce::TextButton saveJamButton { "Save" };
+    juce::String currentJam;
 
     void refreshSectionTabs();
     void showSection (int index);

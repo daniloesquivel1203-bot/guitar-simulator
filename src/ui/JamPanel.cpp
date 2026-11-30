@@ -13,6 +13,10 @@ const char* const modeKey = "jam.mode";
 const char* const progressionKey = "jam.progression";
 const char* const sectionsKey = "jam.sections";
 const char* const shownSectionKey = "jam.shownSection";
+const char* const currentJamKey = "jam.current";
+constexpr int saveJamAsId = 1000;
+constexpr int deleteJamId = 1001;
+constexpr int openJamsFolderId = 1002;
 
 /** A section's tab: click to pick it, right-click for its menu. */
 struct SectionTab final : public juce::TextButton
@@ -394,6 +398,24 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     styleBox.setSelectedId ((int) style + 1, juce::dontSendNotification);
     rootBox.setSelectedId (key.root + 1, juce::dontSendNotification);
     modeBox.setSelectedId (key.mode == Mode::minor ? 2 : 1, juce::dontSendNotification);
+
+    // Saved jams
+    currentJam = settings.getValue (currentJamKey);
+    jamsBox.setTooltip ("Saved jams: the style, key, sections and chords, tempo and mix, under a name. "
+                        "Pick one to load it.");
+    jamsBox.onChange = [this] { chooseJam(); };
+    addAndMakeVisible (jamsBox);
+    refreshJamsBox();
+
+    saveJamButton.setTooltip ("Saves this jam under its name, or asks for a name if it has none.");
+    saveJamButton.onClick = [this]
+    {
+        if (currentJam.isNotEmpty())
+            saveJam (currentJam);
+        else
+            saveJamAs();
+    };
+    addAndMakeVisible (saveJamButton);
 
     // Sections
     addSectionButton.setTooltip ("Adds a section (a chorus, a bridge...) with its own chords, starting as a copy of this one.");
@@ -1300,6 +1322,205 @@ void JamPanel::timerCallback()
 }
 
 //==============================================================================
+jam::JamSetup JamPanel::captureSetup() const
+{
+    jam::JamSetup setup;
+    setup.style = style;
+    setup.key = key;
+
+    for (int i = 0; i < (int) sections.size(); ++i)
+        setup.sections.push_back ({ sections[(size_t) i].name, i == shownSection ? progression : sections[(size_t) i].slots });
+
+    setup.bpm = engine.getPractice().getMetronome().getBpm();
+    setup.countIn = countIn.getToggleState();
+    setup.masterDb = track.getMasterDb();
+
+    for (int i = 0; i < numInstruments; ++i)
+    {
+        setup.levelsDb[(size_t) i] = track.getLevelDb ((Instrument) i);
+        setup.on[(size_t) i] = track.isOn ((Instrument) i);
+    }
+
+    return setup;
+}
+
+void JamPanel::applySetup (const jam::JamSetup& setup)
+{
+    auto& settings = engine.getSettings();
+
+    style = setup.style;
+    key = setup.key;
+    sections.clear();
+
+    for (const auto& section : setup.sections)
+        sections.push_back ({ section.name, section.chords });
+
+    shownSection = 0;
+    progression = sections.front().slots;
+    track.cancelQueued();
+    queuedSection = -1;
+
+    setTempo (engine, setup.bpm);
+    countIn.setToggleState (setup.countIn, juce::dontSendNotification);
+    settings.setValue (countInKey, setup.countIn);
+
+    track.setMasterDb (setup.masterDb);
+    master.setValue (setup.masterDb, juce::dontSendNotification);
+    settings.setValue (masterKey, setup.masterDb);
+
+    for (int i = 0; i < numInstruments; ++i)
+    {
+        const auto instrument = (Instrument) i;
+        track.setLevelDb (instrument, setup.levelsDb[(size_t) i]);
+        track.setOn (instrument, setup.on[(size_t) i]);
+        partLevels[(size_t) i].setValue (setup.levelsDb[(size_t) i], juce::dontSendNotification);
+        partLevels[(size_t) i].setEnabled (setup.on[(size_t) i]);
+        partButtons[(size_t) i].setToggleState (setup.on[(size_t) i], juce::dontSendNotification);
+        settings.setValue (levelKey (i), setup.levelsDb[(size_t) i]);
+        settings.setValue (onKey (i), setup.on[(size_t) i]);
+    }
+
+    styleBox.setSelectedId ((int) style + 1, juce::dontSendNotification);
+    rootBox.setSelectedId (key.root + 1, juce::dontSendNotification);
+    modeBox.setSelectedId (key.mode == Mode::minor ? 2 : 1, juce::dontSendNotification);
+    settings.setValue (rootKey, key.root);
+    rebuild();
+}
+
+void JamPanel::refreshJamsBox()
+{
+    jamsBox.clear (juce::dontSendNotification);
+    const auto names = jam::JamSetup::listSaved();
+
+    if (! names.contains (currentJam))
+        currentJam.clear();
+
+    for (int i = 0; i < names.size(); ++i)
+    {
+        jamsBox.addItem (names[i], i + 1);
+
+        if (names[i] == currentJam)
+            jamsBox.setSelectedId (i + 1, juce::dontSendNotification);
+    }
+
+    if (! names.isEmpty())
+        jamsBox.addSeparator();
+
+    jamsBox.addItem ("Save as a new jam...", saveJamAsId);
+    jamsBox.addItem ("Delete this jam", deleteJamId);
+    jamsBox.setItemEnabled (deleteJamId, currentJam.isNotEmpty());
+    jamsBox.addItem ("Open the Jams folder", openJamsFolderId);
+
+    if (currentJam.isEmpty())
+        jamsBox.setText ("Unsaved jam", juce::dontSendNotification);
+
+    engine.getSettings().setValue (currentJamKey, currentJam);
+}
+
+void JamPanel::chooseJam()
+{
+    const auto id = jamsBox.getSelectedId();
+
+    if (id == saveJamAsId)
+    {
+        refreshJamsBox();
+        saveJamAs();
+        return;
+    }
+
+    if (id == openJamsFolderId)
+    {
+        refreshJamsBox();
+        const auto folder = jam::JamSetup::getFolder();
+        folder.createDirectory();
+        folder.startAsProcess();
+        return;
+    }
+
+    if (id == deleteJamId)
+    {
+        refreshJamsBox();
+
+        if (currentJam.isEmpty())
+            return;
+
+        juce::Component::SafePointer<JamPanel> safe (this);
+        const auto name = currentJam;
+        dialogs::confirm ("Delete jam", "Delete the saved jam \"" + name + "\"? The jam playing now is not changed.", "Delete",
+                          [safe, name]
+                          {
+                              jam::JamSetup::fileFor (name).deleteFile();
+
+                              if (safe != nullptr)
+                              {
+                                  safe->currentJam.clear();
+                                  safe->refreshJamsBox();
+                              }
+                          });
+        return;
+    }
+
+    const auto name = jamsBox.getText();
+    jam::JamSetup setup;
+
+    if (jam::JamSetup::fromJson (jam::JamSetup::fileFor (name).loadFileAsString(), setup))
+    {
+        currentJam = name;
+        applySetup (setup);
+    }
+    else
+    {
+        dialogs::showMessage ("Load jam", "\"" + name + "\" could not be read.");
+    }
+
+    refreshJamsBox();
+}
+
+void JamPanel::saveJam (const juce::String& name)
+{
+    const auto clean = jam::JamSetup::cleanName (name);
+
+    if (clean.isEmpty())
+        return;
+
+    const auto file = jam::JamSetup::fileFor (clean);
+    file.getParentDirectory().createDirectory();
+
+    if (! file.replaceWithText (captureSetup().toJson()))
+    {
+        dialogs::showMessage ("Save jam", "Could not save to " + file.getFullPathName() + ".");
+        return;
+    }
+
+    currentJam = clean;
+    refreshJamsBox();
+}
+
+void JamPanel::saveJamAs()
+{
+    juce::Component::SafePointer<JamPanel> safe (this);
+    const auto suggestion = currentJam.isNotEmpty() ? currentJam
+                                                    : getStyleInfo (style).name + " in " + keyName (key);
+
+    dialogs::askForText ("Save jam", "A name for this jam:", suggestion, [safe] (juce::String name)
+    {
+        if (safe == nullptr || jam::JamSetup::cleanName (name).isEmpty())
+            return;
+
+        const auto existing = jam::JamSetup::fileFor (name);
+
+        if (existing.existsAsFile() && jam::JamSetup::cleanName (name) != safe->currentJam)
+        {
+            dialogs::confirm ("Save jam", "There is already a jam called \"" + jam::JamSetup::cleanName (name) + "\". Replace it?",
+                              "Replace", [safe, name] { if (safe != nullptr) safe->saveJam (name); });
+            return;
+        }
+
+        safe->saveJam (name);
+    });
+}
+
+//==============================================================================
 void JamPanel::refreshSectionTabs()
 {
     // Tabs are made again only when the number of sections changes.
@@ -1503,6 +1724,14 @@ void JamPanel::endSong()
 void JamPanel::resized()
 {
     auto content = getContentArea();
+
+    // Saved jams sit on the panel's title row, at the right.
+    {
+        auto titleRow = getLocalBounds().reduced (14).removeFromTop (28).withTrimmedTop (2);
+        saveJamButton.setBounds (titleRow.removeFromRight (64));
+        titleRow.removeFromRight (6);
+        jamsBox.setBounds (titleRow.removeFromRight (juce::jmin (260, titleRow.getWidth() / 3)));
+    }
 
     const auto sideWidth = (content.getWidth() - 2 * 16) * 26 / 100;
 

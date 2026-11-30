@@ -1,3 +1,4 @@
+#include "engine/JamSetup.h"
 #include "engine/JamTrack.h"
 #include "engine/Practice.h"
 
@@ -854,4 +855,41 @@ TEST_CASE ("a SoundFont band keeps playing loop after loop, with real drums")
     // The drum channel's sound comes from the percussion bank.
     CHECK (fontPtr->channelPlaysDrumKit (9));
     CHECK (! fontPtr->channelPlaysDrumKit (0));
+}
+
+//==============================================================================
+TEST_CASE ("a saved jam reads back the same")
+{
+    JamSetup setup;
+    setup.style = Style::funk;
+    setup.key = { 2, Mode::minor };
+    setup.sections = { { "Verse", preset ("I - V - vi - IV").slots }, { "Chorus", preset ("ii - V - I").slots } };
+    setup.bpm = 97.0;
+    setup.countIn = false;
+    setup.masterDb = -4.5f;
+    setup.levelsDb = { -1.0f, -2.0f, -3.0f, -4.0f, -5.0f };
+    setup.on = { true, false, true, false, true };
+
+    JamSetup back;
+    REQUIRE (JamSetup::fromJson (setup.toJson(), back));
+    CHECK (back.style == Style::funk);
+    CHECK (back.key.root == 2);
+    CHECK (back.key.mode == Mode::minor);
+    REQUIRE (back.sections.size() == 2);
+    CHECK (back.sections[1].name == "Chorus");
+    CHECK (back.sections[1].chords == setup.sections[1].chords);
+    CHECK (juce::exactlyEqual (back.bpm, 97.0));
+    CHECK (! back.countIn);
+    CHECK (juce::exactlyEqual (back.masterDb, -4.5f));
+    CHECK (juce::exactlyEqual (back.levelsDb[3], -4.0f));
+    CHECK (! back.on[1]);
+    CHECK (back.on[4]);
+}
+
+TEST_CASE ("text that is not a jam is refused")
+{
+    JamSetup setup;
+    CHECK (! JamSetup::fromJson ("not json", setup));
+    CHECK (! JamSetup::fromJson ("{\"sections\": []}", setup));
+    CHECK (JamSetup::cleanName ("  my/jam:1 ") == "myjam1");
 }
