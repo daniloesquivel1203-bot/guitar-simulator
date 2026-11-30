@@ -332,8 +332,12 @@ public:
 
     /** Message thread: the looper's main button. While the band plays and
         loops are locked to it, recording starts on the next bar line and the
-        loop closes by itself after a whole number of bars. */
-    void pressLooperMain();
+        loop closes by itself after a whole number of bars.
+
+        If loops are locked and nothing is recorded yet, but the band isn't
+        playing, the band is started too (after a count-in, if `countIn`), and
+        recording starts on its first bar. */
+    void pressLooperMain (bool countIn = true);
 
     void setLoopsLockedToBand (bool shouldLock) noexcept   { lockToBand.store (shouldLock); }
     bool areLoopsLockedToBand() const noexcept             { return lockToBand.load(); }
@@ -344,6 +348,17 @@ public:
 
     /** True while the looper waits for the next bar line to start or close. */
     bool isLooperWaitingForBar() const noexcept  { return waitingForBar.load(); }
+
+    /** Message thread: forgets a Record loop press that is still waiting for
+        the band to start, for when the band is stopped before it comes in. */
+    void cancelLooperWaitForBand() noexcept
+    {
+        if (awaitingBand.exchange (false))
+        {
+            pressQueued.store (false);
+            waitingForBar.store (false);
+        }
+    }
 
     /** True while a locked loop records and will close by itself. */
     bool isLooperRecordingLocked() const noexcept  { return lockedRecording.load(); }
@@ -364,6 +379,7 @@ private:
     std::atomic<bool> lockToBand { true };
     std::atomic<int> lockedBars { 0 };
     std::atomic<bool> pressQueued { false };
+    std::atomic<bool> awaitingBand { false };   // a press that started the band, until the band is heard
     std::atomic<bool> waitingForBar { false };
     std::atomic<bool> lockedRecording { false };
     int barsRecorded = 0;

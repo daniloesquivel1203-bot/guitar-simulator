@@ -889,13 +889,27 @@ void PracticeTools::prepare (double sampleRate, int maxBlockSize)
     jamTrack.prepare (sampleRate);
     band.setSize (2, juce::jmax (1, maxBlockSize), false, false, true);
     pressQueued.store (false);
+    awaitingBand.store (false);
     waitingForBar.store (false);
     lockedRecording.store (false);
 }
 
-void PracticeTools::pressLooperMain()
+void PracticeTools::pressLooperMain (bool countIn)
 {
     const auto state = looper.getState();
+
+    // Locked, with nothing recorded and the band stopped: start the band, and
+    // record from its first bar. (A song that plays once isn't started.)
+    if (lockToBand.load() && state == Looper::State::empty && ! jamTrack.isPlaying()
+        && jamTrack.isLooping() && jamTrack.getLengthBeats() > 0.0)
+    {
+        awaitingBand.store (true);
+        pressQueued.store (true);
+        waitingForBar.store (true);
+        jamTrack.start (countIn);
+        return;
+    }
+
     const bool lockable = lockToBand.load() && jamTrack.isPlaying()
                           && (state == Looper::State::empty || lockedRecording.load());
 
@@ -914,6 +928,18 @@ void PracticeTools::runLooper (float* left, float* right, int numSamples) noexce
 {
     const auto bar = jamTrack.getBarLineOffset();
     int split = -1;
+
+    // The band was asked to start but hasn't yet: keep waiting for its first bar.
+    if (awaitingBand.load())
+    {
+        if (jamTrack.isPlaying())
+            awaitingBand.store (false);
+        else
+        {
+            looper.process (left, right, left, right, numSamples);
+            return;
+        }
+    }
 
     if (! jamTrack.isPlaying())
     {

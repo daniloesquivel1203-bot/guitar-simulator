@@ -165,6 +165,7 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
         if (track.isPlaying())
         {
             track.stop();
+            engine.getPractice().cancelLooperWaitForBand();
         }
         else
         {
@@ -375,9 +376,18 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     auto& tools = engine.getPractice();
     auto& looper = tools.getLooper();
 
-    loopButton.setTooltip ("Records a loop of your playing over the band. Locked to the band, it starts on the next bar "
-                           "and stops by itself after the loop length; otherwise press again to start it looping.");
-    loopButton.onClick = [&tools] { tools.pressLooperMain(); };
+    loopButton.setTooltip ("Records a loop of your playing over the band. Locked to bars, it starts on the next bar "
+                           "(starting the band first if it isn't playing) and stops by itself after the loop length; "
+                           "otherwise press again to start it looping.");
+    loopButton.onClick = [this, &tools]
+    {
+        // Locked to bars with the band stopped, Record loop starts the band too.
+        if (tools.areLoopsLockedToBand() && tools.getLooper().getState() == Looper::State::empty && ! track.isPlaying())
+            rebuild();
+
+        tools.pressLooperMain (countIn.getToggleState());
+        refreshTransport();
+    };
     addAndMakeVisible (loopButton);
 
     overdubButton.setTooltip ("Adds a new layer on top of the loop. Press again to keep it.");
@@ -569,9 +579,11 @@ void JamPanel::refreshLooper()
         case Looper::State::empty:
             action = waiting ? "Waiting..." : "Record loop";
             colour = Theme::danger.withMultipliedSaturation (0.7f);
-            text = waiting ? "Recording starts on the next bar."
-                 : track.isPlaying() && tools.areLoopsLockedToBand() ? "Press Record loop and it starts on the next bar."
-                                                                     : "Press Record loop, play, then press Play to loop it.";
+            text = waiting ? (track.getPositionBeats() < 0.0 ? "Recording starts when the band comes in."
+                                                             : "Recording starts on the next bar.")
+                 : ! tools.areLoopsLockedToBand() ? "Press Record loop, play, then press Play to loop it."
+                 : track.isPlaying()              ? "Press Record loop and it starts on the next bar."
+                                                  : "Record loop starts the band and records from its first bar.";
             break;
 
         case Looper::State::recording:
@@ -1073,10 +1085,10 @@ void JamPanel::refreshInfo()
     const auto& info = getStyleInfo (style);
     styleBox.setTooltip (info.description);
 
-    juce::String text = "Scales to play over this:\n";
+    juce::String text = "Scales to play:\n";
 
     for (const auto& scale : scalesForKey (key, info.bluesScales))
-        text << scale.name << ":  " << scale.notes << "\n";
+        text << scale.name << ": " << scale.notes << "\n";
 
     scales.setText (text.trimEnd(), juce::dontSendNotification);
 }
@@ -1172,6 +1184,10 @@ void JamPanel::resized()
 
     setupArea = content.removeFromLeft (sideWidth);
     content.removeFromLeft (16);
+
+    // The metronome has its own small box under the band setup.
+    metronomeArea = setupArea.removeFromBottom (104);
+    setupArea.removeFromBottom (12);
     mixArea = content.removeFromRight (sideWidth);
     content.removeFromRight (16);
 
@@ -1182,6 +1198,20 @@ void JamPanel::resized()
     chartArea = content;
 
     const auto inner = [] (juce::Rectangle<int> column) { return column.reduced (12).withTrimmedTop (22); };
+
+    // Metronome: on/off and level, then the bar settings.
+    {
+        auto area = inner (metronomeArea);
+        auto row = area.removeFromTop (rowHeight - 4);
+        clickButton.setBounds (row.removeFromLeft (54));
+        row.removeFromLeft (4);
+        clickVolume.setBounds (row);
+        area.removeFromTop (6);
+        auto beatsRow = area.removeFromTop (rowHeight - 4);
+        accent.setBounds (beatsRow.removeFromRight (juce::jmin (96, beatsRow.getWidth() / 2)));
+        beatsRow.removeFromRight (gap);
+        beatsPerBar.setBounds (beatsRow);
+    }
 
     // Setup
     {
@@ -1222,8 +1252,9 @@ void JamPanel::resized()
         labelled (progressionLabel, progressionBox, nullptr);
         area.removeFromTop (4);
 
-        // The scales to play over the key, under the setup.
+        // The scales to play over the key, under the setup, in smaller type when space is short.
         scales.setBounds (area);
+        scales.setFont (juce::FontOptions (area.getHeight() < 110 || area.getWidth() < 200 ? 11.5f : 13.0f));
     }
 
     // Chords
@@ -1261,15 +1292,6 @@ void JamPanel::resized()
         levelRow (masterLabel, master);
         levelRow (loopLevelLabel, loopLevel);
         area.removeFromTop (gap);
-
-        // The metronome, laid out like a band member, with its bar settings under it.
-        clickButton.setBounds (area.removeFromTop (rowHeight - 6));
-        clickVolume.setBounds (area.removeFromTop (rowHeight - 6));
-        area.removeFromTop (2);
-        auto beatsRow = area.removeFromTop (rowHeight - 4);
-        accent.setBounds (beatsRow.removeFromRight (juce::jmin (90, beatsRow.getWidth() / 2)));
-        beatsRow.removeFromRight (4);
-        beatsPerBar.setBounds (beatsRow);
 
         // Take recording at the bottom.
         auto folderRow = area.removeFromBottom (24);
@@ -1353,6 +1375,7 @@ void JamPanel::paint (juce::Graphics& g)
     }
 
     for (auto [column, heading] : { std::pair { setupArea, "BAND" },
+                                    std::pair { metronomeArea, "METRONOME" },
                                     std::pair { chartArea, "CHORDS" },
                                     std::pair { mixArea, "MIX" },
                                     std::pair { loopArea, "LOOPS" } })

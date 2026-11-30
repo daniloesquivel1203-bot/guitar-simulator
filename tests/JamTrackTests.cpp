@@ -608,6 +608,44 @@ TEST_CASE ("a locked loop can be set to a number of bars")
     CHECK (std::abs (tools.getLooper().getLength() - (int) (2.0 * rate)) <= block);
 }
 
+TEST_CASE ("locked, Record loop starts the band and records from its first bar")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.getMetronome().setBpm (120.0);
+    tools.setLockedLoopBars (1);
+    tools.getJamTrack().setArrangement (arrangement (Style::rock));
+    runTools (tools, 0.1);
+
+    // With a one-bar count-in (2 s at 120), nothing is recorded until the band comes in.
+    tools.pressLooperMain (true);
+    runTools (tools, 1.9);
+    CHECK (tools.getJamTrack().isPlaying());
+    CHECK (tools.getLooper().getState() == Looper::State::empty);
+    CHECK (tools.isLooperWaitingForBar());
+
+    runTools (tools, 0.3);
+    CHECK (tools.getLooper().getState() == Looper::State::recording);
+
+    // One bar later it loops, exactly one bar long.
+    runTools (tools, 2.0);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    CHECK (std::abs (tools.getLooper().getLength() - (int) (2.0 * rate)) <= block);
+}
+
+TEST_CASE ("stopping the band before it comes in forgets the Record loop press")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.getJamTrack().setArrangement (arrangement (Style::rock));
+    tools.pressLooperMain (true);
+    tools.getJamTrack().stop();
+    tools.cancelLooperWaitForBand();
+    runTools (tools, 3.0);
+    CHECK (tools.getLooper().getState() == Looper::State::empty);
+    CHECK (! tools.isLooperWaitingForBar());
+}
+
 TEST_CASE ("without the band, or unlocked, the looper starts straight away")
 {
     PracticeTools tools;
