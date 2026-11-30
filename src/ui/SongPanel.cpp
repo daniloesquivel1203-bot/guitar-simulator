@@ -10,6 +10,7 @@ namespace
 const char* const lastFileKey = "songs.lastFile";
 const char* const lastFolderKey = "songs.lastFolder";
 const char* const speedKey = "songs.speed";
+const char* const countInKey = "songs.countIn";
 
 constexpr int rowHeight = 28;
 constexpr int gap = 8;
@@ -94,9 +95,19 @@ SongPanel::SongPanel (AudioEngine& engineToUse, SongSession& sessionToUse)
     };
     addAndMakeVisible (speedChoice);
 
-    playButton.setTooltip ("Play from the green marker, after a bar of count-in. Click the tab to move the marker.");
+    playButton.setTooltip ("Play from the green marker. Click the tab to move the marker.");
     playButton.onClick = [this] { togglePlay(); };
     addAndMakeVisible (playButton);
+
+    session.countIn = engine.getSettings().getBoolValue (countInKey, true);
+    countInToggle.setToggleState (session.countIn, juce::dontSendNotification);
+    countInToggle.setTooltip ("Play a bar of clicks before the band comes in.");
+    countInToggle.onClick = [this]
+    {
+        session.countIn = countInToggle.getToggleState();
+        engine.getSettings().setValue (countInKey, session.countIn);
+    };
+    addAndMakeVisible (countInToggle);
 
     fromTopButton.setTooltip ("Move the start marker back to the first bar.");
     fromTopButton.onClick = [this] { chooseStart (0.0); };
@@ -280,7 +291,7 @@ void SongPanel::sendToBand (bool restart)
     session.handedToBand = true;
 
     if (restart)
-        band.start (true, session.startBeat);
+        band.start (session.countIn, session.startBeat);
 }
 
 void SongPanel::chooseStart (double beat)
@@ -378,6 +389,8 @@ void SongPanel::resized()
     area.removeFromTop (gap);
     auto statusRow = area.removeFromTop (24);
     fromTopButton.setBounds (statusRow.removeFromRight (110));
+    statusRow.removeFromRight (gap);
+    countInToggle.setBounds (statusRow.removeFromRight (100));
     statusLabel.setBounds (statusRow);
     area.removeFromTop (gap / 2);
 
