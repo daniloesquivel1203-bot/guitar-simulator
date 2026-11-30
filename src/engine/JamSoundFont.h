@@ -26,6 +26,9 @@ public:
     tsf* get() const noexcept                       { return font; }
     const juce::File& getFile() const noexcept      { return file; }
 
+    /** True when the channel's current sound is from the percussion bank. */
+    bool channelPlaysDrumKit (int channel) const noexcept;
+
     /** Where SoundFonts are looked for by default: Documents\Guitar Simulator\SoundFonts. */
     static juce::File getDefaultFolder();
 

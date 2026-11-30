@@ -19,8 +19,9 @@ namespace jam
 namespace
 {
 constexpr int drumChannel = 9;
-constexpr int maxVoices = 96;
+constexpr int maxVoices = 128;
 constexpr float outputGain = 0.6f;
+constexpr double drumRingSeconds = 2.0;   // drum hits are let go after this, so their voices free up
 
 int channelFor (Instrument instrument)
 {
@@ -58,8 +59,21 @@ int drumNote (Drum drum)
     return 38;
 }
 
+/** Ends every note at once. Unlike tsf_reset(), this keeps each channel's
+    instrument and doesn't free or allocate memory, so it is safe on the audio
+    thread. (tsf_reset() put every channel, drums included, back on a piano.) */
+void silence (tsf* f) noexcept
+{
+    for (int channel = 0; channel < 16; ++channel)
+        tsf_channel_sounds_off_all (f, channel);
+}
+
 // Matches JamTrack's built-in mix: guitar a little left, piano a little right.
 constexpr std::array<float, numInstruments> pans { 0.5f, 0.5f, 0.33f, 0.65f, 0.55f };
+
+// Level trims so a General MIDI SoundFont sits like the built-in band: its
+// drums play about 6 dB quieter and its piano and guitar a little quieter.
+constexpr std::array<float, numInstruments> trims { 2.0f, 1.0f, 1.25f, 1.4f, 1.0f };
 }
 
 //==============================================================================
@@ -109,6 +123,12 @@ SoundFont::~SoundFont()
         tsf_close (font);
 }
 
+bool SoundFont::channelPlaysDrumKit (int channel) const noexcept
+{
+    const auto index = tsf_channel_get_preset_index (font, channel);
+    return index >= 0 && index < font->presetNum && font->presets[index].bank >= 128;
+}
+
 juce::File SoundFont::getDefaultFolder()
 {
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
@@ -125,14 +145,14 @@ void SoundFontBand::prepare (double newSampleRate)
     if (font != nullptr)
     {
         tsf_set_output (font->get(), TSF_STEREO_INTERLEAVED, (int) sampleRate, 0.0f);
-        tsf_reset (font->get());
+        silence (font->get());
     }
 }
 
 void SoundFontBand::use (SoundFont* newFont, const Arrangement* arrangement) noexcept
 {
     if (font != nullptr)
-        tsf_reset (font->get());
+        silence (font->get());
 
     font = newFont;
     numScheduled = 0;
@@ -141,7 +161,10 @@ void SoundFontBand::use (SoundFont* newFont, const Arrangement* arrangement) noe
         return;
 
     tsf_set_output (font->get(), TSF_STEREO_INTERLEAVED, (int) sampleRate, 0.0f);
-    tsf_reset (font->get());
+    silence (font->get());
+
+    // The standard drum kit (bank 128) on the drum channel.
+    tsf_channel_set_presetnumber (font->get(), drumChannel, 0, 1);
 
     for (int i = 0; i < numInstruments; ++i)
         tsf_channel_set_pan (font->get(), channelFor ((Instrument) i), pans[(size_t) i]);
@@ -176,7 +199,7 @@ void SoundFontBand::stopAll() noexcept
     numScheduled = 0;
 
     if (font != nullptr)
-        tsf_note_off_all (font->get());
+        silence (font->get());
 }
 
 void SoundFontBand::schedule (int delay, int channel, int key, float velocity, int id) noexcept
@@ -200,11 +223,14 @@ void SoundFontBand::play (const NoteEvent& e, int lengthSamples) noexcept
     if (font == nullptr)
         return;
 
-    auto* f = font->get();
-
     if (e.instrument == Instrument::drums)
     {
-        tsf_channel_note_on (f, drumChannel, drumNote ((Drum) e.kind), e.velocity);
+        // Drums get a note-off too. Some kits' samples hold until they are let go,
+        // and held notes would fill up every voice until the band went quiet.
+        const auto key = drumNote ((Drum) e.kind);
+        const auto id = nextId++;
+        startNote (drumChannel, key, e.velocity, id);
+        schedule ((int) (sampleRate * drumRingSeconds), drumChannel, key, 0.0f, id);
         return;
     }
 
@@ -283,7 +309,7 @@ void SoundFontBand::render (float* left, float* right, int numSamples, const std
     auto* f = font->get();
 
     for (int i = 0; i < numInstruments; ++i)
-        tsf_channel_set_volume (f, channelFor ((Instrument) i), gains[(size_t) i]);
+        tsf_channel_set_volume (f, channelFor ((Instrument) i), gains[(size_t) i] * trims[(size_t) i]);
 
     for (int offset = 0; offset < numSamples; offset += maxChunk)
     {
