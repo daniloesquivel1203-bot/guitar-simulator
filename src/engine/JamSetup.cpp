@@ -13,6 +13,16 @@ juce::String JamSetup::toJson() const
     root->setProperty ("countIn", countIn);
     root->setProperty ("masterDb", masterDb);
 
+    if (backingLoopPath.isNotEmpty())
+    {
+        auto* loop = new juce::DynamicObject();
+        loop->setProperty ("file", backingLoopPath);
+        loop->setProperty ("bars", backingLoopBars);
+        loop->setProperty ("levelDb", backingLoopDb);
+        loop->setProperty ("on", backingLoopOn);
+        root->setProperty ("backingLoop", juce::var (loop));
+    }
+
     juce::Array<juce::var> list;
 
     for (const auto& section : sections)
@@ -53,6 +63,14 @@ bool JamSetup::fromJson (const juce::String& text, JamSetup& result)
     setup.bpm = root.hasProperty ("bpm") ? (double) root["bpm"] : 100.0;
     setup.countIn = root.hasProperty ("countIn") ? (bool) root["countIn"] : true;
     setup.masterDb = root.hasProperty ("masterDb") ? (float) (double) root["masterDb"] : -6.0f;
+
+    if (const auto loop = root["backingLoop"]; loop.isObject())
+    {
+        setup.backingLoopPath = loop["file"].toString();
+        setup.backingLoopBars = juce::jlimit (0, 64, (int) loop["bars"]);
+        setup.backingLoopDb = loop.hasProperty ("levelDb") ? (float) (double) loop["levelDb"] : -6.0f;
+        setup.backingLoopOn = loop.hasProperty ("on") ? (bool) loop["on"] : true;
+    }
 
     for (const auto& item : *root["sections"].getArray())
     {

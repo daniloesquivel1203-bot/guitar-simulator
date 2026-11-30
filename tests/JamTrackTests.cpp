@@ -893,3 +893,111 @@ TEST_CASE ("text that is not a jam is refused")
     CHECK (! JamSetup::fromJson ("{\"sections\": []}", setup));
     CHECK (JamSetup::cleanName ("  my/jam:1 ") == "myjam1");
 }
+
+//==============================================================================
+namespace
+{
+// A loop of `bars` bars at `bpm` with a short click at the top of each bar.
+juce::File writeClickLoop (int bars, double bpm)
+{
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("jam-backing-loop-test.wav");
+    file.deleteFile();
+    const auto barSamples = (int) std::lround (4.0 * 60.0 / bpm * rate);
+    juce::AudioBuffer<float> audio (1, bars * barSamples);
+    audio.clear();
+
+    for (int b = 0; b < bars; ++b)
+        for (int i = 0; i < 200; ++i)
+            audio.setSample (0, b * barSamples + i, 0.8f);
+
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> stream (file.createOutputStream().release());
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate).withNumChannels (1).withBitsPerSample (24));
+    REQUIRE (writer != nullptr);
+    writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+    return file;
+}
+
+std::vector<double> clickTimes (const Render& r)
+{
+    std::vector<double> times;
+    size_t last = 0;
+
+    for (size_t i = 0; i < r.left.size(); ++i)
+        if (std::abs (r.left[i]) > 0.1f && (times.empty() || i - last > (size_t) (0.2 * rate)))
+        {
+            times.push_back ((double) i / rate);
+            last = i;
+        }
+
+    return times;
+}
+}
+
+TEST_CASE ("a backing loop plays in time with the band, at any tempo")
+{
+    juce::String error;
+    auto loop = BackingLoop::load (writeClickLoop (2, 120.0), error);
+    REQUIRE (loop != nullptr);
+    CHECK (BackingLoop::barsNear (loop->getSeconds(), 118.0) == 2);
+    loop->bars = 2;
+    CHECK (std::abs (loop->naturalBpm() - 120.0) < 0.01);
+
+    JamTrack track;
+    track.prepare (rate);
+    track.setArrangement (arrange (preset ("I - IV - V - IV").slots, { 4, Mode::major }, Style::rock));
+    track.setBackingLoop (std::move (loop));
+    track.setBackingLoopDb (0.0f);
+    track.setMasterDb (0.0f);
+
+    for (int i = 0; i < numInstruments; ++i)
+        track.setOn ((Instrument) i, false);
+
+    SECTION ("at its own tempo, after a count-in")
+    {
+        track.start (true);
+        const auto times = clickTimes (run (track, 9.0, 120.0));
+        // Four count-in beats (2 s), then a click on every bar (2 s).
+        REQUIRE (times.size() == 4);
+
+        for (size_t i = 0; i < times.size(); ++i)
+            CHECK (std::abs (times[i] - (2.0 + 2.0 * (double) i)) < 0.002);
+    }
+
+    SECTION ("stretched to a slower tempo")
+    {
+        track.start (false);
+        const auto times = clickTimes (run (track, 9.0, 60.0));
+        REQUIRE (times.size() == 3);
+
+        for (size_t i = 0; i < times.size(); ++i)
+            CHECK (std::abs (times[i] - 4.0 * (double) i) < 0.002);
+    }
+
+    SECTION ("muted, and taken away")
+    {
+        track.start (false);
+        track.setBackingLoopOn (false);
+        CHECK (run (track, 3.0, 120.0).peak() < 0.001f);
+        track.setBackingLoopOn (true);
+        track.setBackingLoop (nullptr);
+        CHECK (run (track, 3.0, 120.0).peak() < 0.001f);
+        CHECK (track.getBackingLoop() == nullptr);
+        track.collectGarbage();
+    }
+
+    SECTION ("silent before Play")
+    {
+        CHECK (run (track, 2.0, 120.0).peak() < 0.001f);
+    }
+}
+
+TEST_CASE ("a file that isn't audio is not taken as a backing loop")
+{
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("jam-not-audio.wav");
+    file.replaceWithText ("hello");
+    juce::String error;
+    CHECK (BackingLoop::load (file, error) == nullptr);
+    CHECK (error.isNotEmpty());
+    file.deleteFile();
+}

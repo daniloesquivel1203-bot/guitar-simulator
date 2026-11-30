@@ -14,6 +14,10 @@ const char* const progressionKey = "jam.progression";
 const char* const sectionsKey = "jam.sections";
 const char* const shownSectionKey = "jam.shownSection";
 const char* const currentJamKey = "jam.current";
+const char* const backingLoopFileKey = "jam.backingLoopFile";
+const char* const backingLoopBarsKey = "jam.backingLoopBars";
+const char* const backingLoopDbKey = "jam.backingLoopDb";
+const char* const backingLoopOnKey = "jam.backingLoopOn";
 constexpr int saveJamAsId = 1000;
 constexpr int deleteJamId = 1001;
 constexpr int openJamsFolderId = 1002;
@@ -334,6 +338,55 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     };
     addAndMakeVisible (master);
 
+    // The player's own backing loop
+    track.setBackingLoopDb ((float) settings.getDoubleValue (backingLoopDbKey, -6.0));
+    track.setBackingLoopOn (settings.getBoolValue (backingLoopOnKey, true));
+    backingLoopButton.setToggleState (track.isBackingLoopOn(), juce::dontSendNotification);
+    backingLoopButton.setTooltip ("A recording of your own (a drum loop, say) that plays with the band. "
+                                  "Click to switch it on or off.");
+    backingLoopButton.onClick = [this]
+    {
+        track.setBackingLoopOn (backingLoopButton.getToggleState());
+        engine.getSettings().setValue (backingLoopOnKey, backingLoopButton.getToggleState());
+        refreshBackingLoop();
+    };
+    addAndMakeVisible (backingLoopButton);
+
+    styleLevelSlider (backingLoopLevel, track.getBackingLoopDb(), -6.0);
+    backingLoopLevel.setTooltip ("How loud your loop is. Double-click to reset.");
+    backingLoopLevel.onValueChange = [this]
+    {
+        track.setBackingLoopDb ((float) backingLoopLevel.getValue());
+        engine.getSettings().setValue (backingLoopDbKey, backingLoopLevel.getValue());
+    };
+    addAndMakeVisible (backingLoopLevel);
+
+    backingLoopFile.setTooltip ("Choose a WAV (or AIFF or FLAC) loop that starts on beat 1. It repeats with the band, "
+                                "and the tempo is set so it plays at its own speed. Turn the band's drums off to "
+                                "use your own drum loop instead.");
+    backingLoopFile.onClick = [this] { chooseBackingLoop(); };
+    addAndMakeVisible (backingLoopFile);
+
+    for (int bars = 1; bars <= 32; ++bars)
+        backingLoopBars.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), bars);
+
+    backingLoopBars.setTooltip ("How many bars of 4 beats the loop holds. Changing it sets the tempo to match.");
+    backingLoopBars.onChange = [this]
+    {
+        if (const auto* loop = track.getBackingLoop(); loop != nullptr && backingLoopBars.getSelectedId() != loop->bars)
+            useBackingLoop (loop->file, backingLoopBars.getSelectedId(), true);
+    };
+    addAndMakeVisible (backingLoopBars);
+
+    removeBackingLoop.setTooltip ("Takes your loop out of the band.");
+    removeBackingLoop.onClick = [this] { clearBackingLoop(); };
+    addAndMakeVisible (removeBackingLoop);
+
+    if (const auto saved = settings.getValue (backingLoopFileKey); saved.isNotEmpty() && track.getBackingLoop() == nullptr)
+        useBackingLoop (juce::File (saved), settings.getIntValue (backingLoopBarsKey, 0), false, true);
+
+    refreshBackingLoop();
+
     // Loop playback level
     styleCaption (loopLevelLabel);
     addAndMakeVisible (loopLevelLabel);
@@ -574,6 +627,88 @@ void JamPanel::refreshSoundBox()
 
     const auto index = soundFiles.indexOf (current);
     soundBox.setSelectedId (index >= 0 ? index + 2 : 1, juce::dontSendNotification);
+}
+
+void JamPanel::chooseBackingLoop()
+{
+    const auto* loop = track.getBackingLoop();
+    const auto start = loop != nullptr ? loop->file : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+
+    chooser = std::make_unique<juce::FileChooser> ("Choose a loop to play with the band", start, "*.wav;*.aif;*.aiff;*.flac");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safe = juce::Component::SafePointer<JamPanel> (this)] (const juce::FileChooser& c)
+                          {
+                              if (safe != nullptr && c.getResult() != juce::File())
+                                  safe->useBackingLoop (c.getResult(), 0, true);
+                          });
+}
+
+bool JamPanel::useBackingLoop (const juce::File& file, int bars, bool fitTempo, bool quiet)
+{
+    juce::String error;
+    auto loop = jam::BackingLoop::load (file, error);
+
+    if (loop == nullptr)
+    {
+        if (! quiet)
+            dialogs::showMessage ("Could not use that loop", file.getFileName() + ": " + error);
+
+        return false;
+    }
+
+    loop->bars = bars > 0 ? bars : jam::BackingLoop::barsNear (loop->getSeconds(), engine.getPractice().getMetronome().getBpm());
+
+    if (fitTempo)
+    {
+        auto natural = loop->naturalBpm();
+
+        // Keep the tempo in the metronome's range by counting more or fewer bars.
+        while (natural > 240.0 && loop->bars > 1)
+            natural = (--loop->bars) * 4.0 * 60.0 / loop->getSeconds();
+
+        while (natural < 40.0 && loop->bars < 64)
+            natural = (++loop->bars) * 4.0 * 60.0 / loop->getSeconds();
+
+        setTempo (engine, natural);
+    }
+
+    auto& settings = engine.getSettings();
+    settings.setValue (backingLoopFileKey, file.getFullPathName());
+    settings.setValue (backingLoopBarsKey, loop->bars);
+    track.setBackingLoop (std::move (loop));
+    refreshBackingLoop();
+    return true;
+}
+
+void JamPanel::clearBackingLoop()
+{
+    track.setBackingLoop (nullptr);
+    engine.getSettings().removeValue (backingLoopFileKey);
+    engine.getSettings().removeValue (backingLoopBarsKey);
+    refreshBackingLoop();
+}
+
+void JamPanel::refreshBackingLoop()
+{
+    const auto* loop = track.getBackingLoop();
+    const bool has = loop != nullptr;
+
+    backingLoopFile.setButtonText (has ? loop->file.getFileNameWithoutExtension() : "Add a WAV loop...");
+    backingLoopFile.setTooltip (has ? loop->file.getFullPathName() + "\n" + juce::String (loop->getSeconds(), 2)
+                                          + " s, plays at its own speed at " + juce::String (loop->naturalBpm(), 1)
+                                          + " BPM. Click to choose another."
+                                    : "Choose a WAV (or AIFF or FLAC) loop that starts on beat 1. It repeats with the band, "
+                                      "and the tempo is set so it plays at its own speed. Turn the band's drums off to "
+                                      "use your own drum loop instead.");
+    backingLoopBars.setVisible (has);
+    removeBackingLoop.setVisible (has);
+    backingLoopButton.setEnabled (has);
+    backingLoopLevel.setEnabled (has && track.isBackingLoopOn());
+
+    if (has)
+        backingLoopBars.setSelectedId (loop->bars, juce::dontSendNotification);
+
+    resized();
 }
 
 void JamPanel::chooseSound()
@@ -1335,6 +1470,15 @@ jam::JamSetup JamPanel::captureSetup() const
     setup.countIn = countIn.getToggleState();
     setup.masterDb = track.getMasterDb();
 
+    if (const auto* loop = track.getBackingLoop())
+    {
+        setup.backingLoopPath = loop->file.getFullPathName();
+        setup.backingLoopBars = loop->bars;
+    }
+
+    setup.backingLoopDb = track.getBackingLoopDb();
+    setup.backingLoopOn = track.isBackingLoopOn();
+
     for (int i = 0; i < numInstruments; ++i)
     {
         setup.levelsDb[(size_t) i] = track.getLevelDb ((Instrument) i);
@@ -1360,6 +1504,22 @@ void JamPanel::applySetup (const jam::JamSetup& setup)
     track.cancelQueued();
     queuedSection = -1;
 
+    track.setBackingLoopDb (setup.backingLoopDb);
+    track.setBackingLoopOn (setup.backingLoopOn);
+    backingLoopLevel.setValue (setup.backingLoopDb, juce::dontSendNotification);
+    backingLoopButton.setToggleState (setup.backingLoopOn, juce::dontSendNotification);
+    settings.setValue (backingLoopDbKey, setup.backingLoopDb);
+    settings.setValue (backingLoopOnKey, setup.backingLoopOn);
+
+    if (setup.backingLoopPath.isEmpty())
+        clearBackingLoop();
+    else if (! useBackingLoop (juce::File (setup.backingLoopPath), setup.backingLoopBars, false, true))
+    {
+        clearBackingLoop();
+        dialogs::showMessage ("Load jam", "This jam's loop is missing: " + setup.backingLoopPath);
+    }
+
+    refreshBackingLoop();
     setTempo (engine, setup.bpm);
     countIn.setToggleState (setup.countIn, juce::dontSendNotification);
     settings.setValue (countInKey, setup.countIn);
@@ -1865,7 +2025,23 @@ void JamPanel::resized()
 
         levelRow (masterLabel, master);
         levelRow (loopLevelLabel, loopLevel);
-        area.removeFromTop (gap);
+        area.removeFromTop (gap - 2);
+
+        // The player's own backing loop.
+        backingLoopButton.setBounds (area.removeFromTop (rowHeight - 6));
+        backingLoopLevel.setBounds (area.removeFromTop (rowHeight - 6));
+        area.removeFromTop (2);
+        auto fileRow = area.removeFromTop (24);
+
+        if (removeBackingLoop.isVisible())
+        {
+            removeBackingLoop.setBounds (fileRow.removeFromRight (20));
+            fileRow.removeFromRight (3);
+            backingLoopBars.setBounds (fileRow.removeFromRight (66));
+            fileRow.removeFromRight (3);
+        }
+
+        backingLoopFile.setBounds (fileRow);
 
         // Take recording at the bottom.
         auto folderRow = area.removeFromBottom (24);

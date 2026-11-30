@@ -138,11 +138,29 @@ something is still on.
   chord that fits the key (they are listed with their Roman numerals), any
   other chord, change how long it lasts, or add and remove chords. Changing
   the key moves the whole progression.
+- **Song sections:** the tabs over the chord chart (Verse, Chorus, Bridge,
+  and **+** for more) each hold their own chords. While the band plays,
+  clicking another section lines it up to start when the current one comes
+  round to its end; click it again to stay. Right-click a tab to rename,
+  move or delete it. **End** plays a one-bar ending on the next bar line
+  and stops.
 - **Play:** with **Count in** ticked the band starts after four clicks. The
   chart lights up the chord being played, and the line under it shows the
   chord's notes, the next chord, and scales that fit the key.
 - **Mix:** drums, bass, rhythm guitar, piano and organ each have an on/off
   switch and a level, and **Band** sets the whole band against your guitar.
+- **My loop:** under the mix, **Add a WAV loop...** puts a recording of your
+  own (a drum loop, a percussion groove, a synth pad) into the band. It
+  should start on beat 1. The app guesses how many bars it holds (change it
+  in the bars box) and sets the tempo so it plays at its own speed. It then
+  repeats in time with the band from its first bar; at another tempo it
+  plays faster or slower, like a tape. Turn the band's drums off to use your
+  own drum loop instead. **x** takes it out.
+- **Saved jams:** the box at the top right keeps whole jams under a name: the
+  style, key, sections and chords, tempo, mix and your loop. **Save** saves
+  the jam you are on (or asks for a name); **Save as a new jam...**,
+  **Delete this jam** and **Open the Jams folder** are in the box. Jams are
+  small files in `Documents\Guitar Simulator\Jams`.
 - **Sound:** *Built-in* uses instruments made in the app. For a more real
   sound, choose a SoundFont: a `.sf2` file of recorded instruments. Free
   General MIDI ones such as GeneralUser GS work well. Put them in
@@ -164,6 +182,8 @@ something is still on.
   8 bars), so the loop stays in time with the band. **Overdub** waits for
   the next bar line too, both to start and to stop. Untick **Lock to
   bars** to start and stop it yourself. Loops hold only your guitar.
+  Each lane also has **M** to mute that layer and a level bar (drag it,
+  double-click for 0 dB) to balance the layers.
   **Record take**, under the mix, saves two files in
   `Documents\Guitar Simulator\Recordings` (**Open folder** opens it): the
   sound you hear, band and loop included but not the click, and a `(dry)`

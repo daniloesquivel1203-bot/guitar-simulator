@@ -1,5 +1,7 @@
 #include "JamTrack.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -42,6 +44,132 @@ JamTrack::~JamTrack()
     delete retired.exchange (nullptr);
     delete pendingFont.exchange (nullptr);
     delete retiredFont.exchange (nullptr);
+    delete pendingLoop.exchange (nullptr);
+    delete retiredLoop.exchange (nullptr);
+}
+
+//==============================================================================
+int jam::BackingLoop::barsNear (double seconds, double bpm) noexcept
+{
+    const auto bars = seconds * bpm / 60.0 / 4.0;
+    return juce::jlimit (1, 64, (int) std::lround (bars));
+}
+
+std::unique_ptr<jam::BackingLoop> jam::BackingLoop::load (const juce::File& file, juce::String& error)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+
+    if (reader == nullptr)
+    {
+        error = "It isn't a WAV, AIFF or FLAC file this can read.";
+        return nullptr;
+    }
+
+    if (reader->lengthInSamples < 1 || reader->sampleRate <= 0.0)
+    {
+        error = "The file is empty.";
+        return nullptr;
+    }
+
+    const auto seconds = (double) reader->lengthInSamples / reader->sampleRate;
+
+    if (seconds > maxSeconds)
+    {
+        error = "It is longer than 5 minutes. Use a loop of a few bars.";
+        return nullptr;
+    }
+
+    auto loop = std::make_unique<BackingLoop>();
+    const auto channels = juce::jlimit (1, 2, (int) reader->numChannels);
+    loop->audio.setSize (channels, (int) reader->lengthInSamples);
+    reader->read (&loop->audio, 0, (int) reader->lengthInSamples, 0, true, channels > 1);
+    loop->sampleRate = reader->sampleRate;
+    loop->file = file;
+    loop->bars = barsNear (seconds, 100.0);
+    return loop;
+}
+
+void JamTrack::setBackingLoop (std::unique_ptr<jam::BackingLoop> loop)
+{
+    collectGarbage();
+
+    if (loop != nullptr)
+    {
+        // The UI keeps a description of the loop, without its audio.
+        auto info = std::make_shared<jam::BackingLoop>();
+        info->sampleRate = loop->sampleRate;
+        info->bars = loop->bars;
+        info->file = loop->file;
+        info->audio.setSize (1, loop->audio.getNumSamples(), false, false, true);
+        backingLoopInfo = std::move (info);
+    }
+    else
+    {
+        backingLoopInfo.reset();
+    }
+
+    delete pendingLoop.exchange (loop.release());
+    loopRequested.store (true);
+}
+
+void JamTrack::swapBackingLoop() noexcept
+{
+    if (! loopRequested.load() || retiredLoop.load() != nullptr)
+        return;
+
+    loopRequested.store (false);
+    retiredLoop.store (currentLoop.release());
+    currentLoop.reset (pendingLoop.exchange (nullptr));
+    backingLoopGain = 0.0f;
+}
+
+void JamTrack::renderBackingLoop (float* left, float* right, int numSamples, int firstSample, double samplesPerBeat) noexcept
+{
+    const auto* loop = currentLoop.get();
+
+    if (loop == nullptr || firstSample >= numSamples)
+        return;
+
+    const auto target = backingLoopOn.load (std::memory_order_relaxed)
+                            ? juce::Decibels::decibelsToGain (backingLoopDb.load (std::memory_order_relaxed))
+                                  * juce::Decibels::decibelsToGain (masterDb.load (std::memory_order_relaxed))
+                            : 0.0f;
+    const auto frames = loop->audio.getNumSamples();
+    const auto loopBeats = loop->bars * 4.0;
+    const auto framesPerBeat = frames / loopBeats;
+    const auto* srcLeft = loop->audio.getReadPointer (0);
+    const auto* srcRight = loop->audio.getReadPointer (loop->audio.getNumChannels() > 1 ? 1 : 0);
+    const bool mono = left == right;
+    const auto count = numSamples - firstSample;
+    const auto step = (target - backingLoopGain) / (float) count;
+
+    for (int i = 0; i < count; ++i)
+    {
+        const auto beat = std::fmod (loopBeat + i / samplesPerBeat, loopBeats);
+        const auto at = beat * framesPerBeat;
+        const auto index = juce::jlimit (0, frames - 1, (int) at);
+        const auto next = index + 1 < frames ? index + 1 : 0;
+        const auto t = (float) (at - index);
+        const auto g = (backingLoopGain + step * (float) (i + 1)) * fade;
+        const auto l = (srcLeft[index] + t * (srcLeft[next] - srcLeft[index])) * g;
+        const auto r = (srcRight[index] + t * (srcRight[next] - srcRight[index])) * g;
+        const auto o = firstSample + i;
+
+        if (mono)
+        {
+            left[o] += 0.5f * (l + r);
+        }
+        else
+        {
+            left[o] += l;
+            right[o] += r;
+        }
+    }
+
+    backingLoopGain = target;
+    loopBeat = std::fmod (loopBeat + count / samplesPerBeat, loopBeats);
 }
 
 void JamTrack::setSoundFont (std::unique_ptr<jam::SoundFont> font)
@@ -126,6 +254,7 @@ void JamTrack::collectGarbage()
 {
     delete retired.exchange (nullptr);
     delete retiredFont.exchange (nullptr);
+    delete retiredLoop.exchange (nullptr);
 }
 
 //==============================================================================
@@ -192,6 +321,8 @@ void JamTrack::applyRequests() noexcept
         {
             const auto from = current != nullptr && requestedFromBeat.load() < current->lengthBeats ? requestedFromBeat.load() : 0.0;
             startBeat = from;
+            loopBeat = currentLoop != nullptr ? std::fmod (from, currentLoop->bars * 4.0) : from;
+            backingLoopGain = 0.0f;
             seekTo (requestedCountIn.load() ? from - (double) countInBeats : from);
             playing.store (true);
             justStarted.store (true);
@@ -379,6 +510,12 @@ void JamTrack::renderChunk (float* left, float* right, int numSamples, double sa
     std::fill (sendLeft.begin(), sendLeft.begin() + numSamples, 0.0f);
     std::fill (sendRight.begin(), sendRight.begin() + numSamples, 0.0f);
 
+    // The backing loop plays from where the band comes in after the count-in.
+    int loopFrom = numSamples;
+
+    if (running && current != nullptr)
+        loopFrom = juce::jlimit (0, numSamples, (int) std::ceil ((startBeat - position) * samplesPerBeat));
+
     if (running && current != nullptr)
         fireEvents (position, position + numSamples / samplesPerBeat, samplesPerBeat, chunkStart);
 
@@ -482,6 +619,9 @@ void JamTrack::renderChunk (float* left, float* right, int numSamples, double sa
         }
     }
 
+    if (running || stopping)
+        renderBackingLoop (left, right, numSamples, running ? loopFrom : 0, samplesPerBeat);
+
     fade = stopping || fadeEnd > 0.0f ? fadeEnd : 1.0f;
 
     if (! stopping && ! running)
@@ -519,6 +659,7 @@ void JamTrack::process (float* left, float* right, int numSamples, double bpm) n
 {
     swapArrangement();
     swapSoundFont();
+    swapBackingLoop();
     applyRequests();
     barLineOffset = -1;
 

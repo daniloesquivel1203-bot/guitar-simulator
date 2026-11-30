@@ -27,6 +27,12 @@ struct JamSetup
     std::array<bool, numInstruments> on {};
     float masterDb = -6.0f;
 
+    // The player's own backing loop, if any.
+    juce::String backingLoopPath;
+    int backingLoopBars = 0;
+    float backingLoopDb = -6.0f;
+    bool backingLoopOn = true;
+
     juce::String toJson() const;
 
     /** Reads a jam back. Returns false, leaving `result` alone, if the text is
