@@ -11,6 +11,29 @@ const char* const styleKey = "jam.style";
 const char* const rootKey = "jam.keyRoot";
 const char* const modeKey = "jam.mode";
 const char* const progressionKey = "jam.progression";
+const char* const sectionsKey = "jam.sections";
+const char* const shownSectionKey = "jam.shownSection";
+
+/** A section's tab: click to pick it, right-click for its menu. */
+struct SectionTab final : public juce::TextButton
+{
+    std::function<void()> onRightClick;
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+        {
+            if (onRightClick != nullptr)
+                onRightClick();
+
+            return;
+        }
+
+        juce::TextButton::mouseDown (e);
+    }
+};
+
+const juce::StringArray sectionNames { "Verse", "Chorus", "Bridge", "Solo", "Intro", "Outro" };
 const char* const countInKey = "jam.countIn";
 const char* const masterKey = "jam.masterDb";
 const char* const lockKey = "jam.loopLock";
@@ -165,6 +188,8 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
         if (track.isPlaying())
         {
             track.stop();
+            track.cancelQueued();
+            queuedSection = -1;
             engine.getPractice().cancelLooperWaitForBand();
         }
         else
@@ -369,6 +394,15 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     styleBox.setSelectedId ((int) style + 1, juce::dontSendNotification);
     rootBox.setSelectedId (key.root + 1, juce::dontSendNotification);
     modeBox.setSelectedId (key.mode == Mode::minor ? 2 : 1, juce::dontSendNotification);
+
+    // Sections
+    addSectionButton.setTooltip ("Adds a section (a chorus, a bridge...) with its own chords, starting as a copy of this one.");
+    addSectionButton.onClick = [this] { addSection(); };
+    addAndMakeVisible (addSectionButton);
+
+    endButton.setTooltip ("Ends the song: on the next bar the band plays the key's home chord, lets it ring and stops.");
+    endButton.onClick = [this] { endSong(); };
+    addAndMakeVisible (endButton);
 
     rebuild();
     refreshTransport();
@@ -695,6 +729,26 @@ void JamPanel::loadSettings()
 
         key.mode = info.suggestedMode;
     }
+
+    // The song's sections, each with its own chords.
+    sections.clear();
+
+    if (const auto saved = juce::JSON::parse (settings.getValue (sectionsKey)); saved.isArray())
+    {
+        for (const auto& item : *saved.getArray())
+        {
+            auto slots = progressionFromString (item["chords"].toString());
+
+            if (! slots.empty() && (int) sections.size() < maxSections)
+                sections.push_back ({ item["name"].toString(), std::move (slots) });
+        }
+    }
+
+    if (sections.empty())
+        sections.push_back ({ sectionNames[0], progression });
+
+    shownSection = juce::jlimit (0, (int) sections.size() - 1, settings.getIntValue (shownSectionKey, 0));
+    progression = sections[(size_t) shownSection].slots;
 }
 
 void JamPanel::saveProgression()
@@ -703,12 +757,48 @@ void JamPanel::saveProgression()
     settings.setValue (progressionKey, progressionToString (progression));
     settings.setValue (modeKey, (int) key.mode);
     settings.setValue (styleKey, (int) style);
+
+    juce::Array<juce::var> list;
+
+    for (const auto& section : sections)
+    {
+        auto* item = new juce::DynamicObject();
+        item->setProperty ("name", section.name);
+        item->setProperty ("chords", progressionToString (section.slots));
+        list.add (juce::var (item));
+    }
+
+    settings.setValue (sectionsKey, juce::JSON::toString (juce::var (list), true));
+    settings.setValue (shownSectionKey, shownSection);
+}
+
+jam::Arrangement JamPanel::arrangementFor (int section) const
+{
+    auto arrangement = arrange (sections[(size_t) section].slots, key, style);
+    arrangement.tag = section + 1;
+    return arrangement;
+}
+
+int JamPanel::getPlayingSection() const
+{
+    const auto tag = track.getPlayingTag();
+    return track.isPlaying() && tag >= 1 && tag <= (int) sections.size() ? tag - 1 : -1;
 }
 
 void JamPanel::rebuild()
 {
-    track.setArrangement (arrange (progression, key, style));
+    sections[(size_t) shownSection].slots = progression;
+
+    // The section playing changes straight away (a new key or chord is heard at
+    // once); one lined up to play next is lined up again with the change.
+    const auto playingSection = getPlayingSection();
+    track.setArrangement (arrangementFor (playingSection >= 0 ? playingSection : shownSection));
+
+    if (queuedSection >= 0 && queuedSection < (int) sections.size() && track.isPlaying())
+        track.queueArrangement (arrangementFor (queuedSection), false);
+
     saveProgression();
+    refreshSectionTabs();
     refreshProgressionBox();
     refreshInfo();
     chart.repaint();
@@ -1080,6 +1170,7 @@ void JamPanel::refreshTransport()
     playButton.setToggleState (playing, juce::dontSendNotification);
     playButton.setButtonText (playing ? "Stop" : "Play");
     playButton.setColour (juce::TextButton::buttonColourId, playing ? Theme::good.darker (0.3f) : Theme::accent.darker (0.3f));
+    endButton.setEnabled (playing && track.isLooping() && track.getPlayingTag() != endingTag);
 }
 
 void JamPanel::refreshInfo()
@@ -1123,7 +1214,30 @@ void JamPanel::timerCallback()
     const auto position = track.getPositionBeats();
     int slot = -1;
 
-    if (playing && position >= 0.0)
+    // The section the band is on; the chart follows it when it moves on, unless
+    // you were looking at another one.
+    const auto playingSection = getPlayingSection();
+    const auto tag = track.getPlayingTag();
+
+    if (playing && tag != followedTag)
+    {
+        if (playingSection >= 0 && (followedTag - 1 == shownSection || followedTag <= 0))
+            showSection (playingSection);
+
+        if (playingSection == queuedSection)
+            queuedSection = -1;
+
+        followedTag = tag;
+        refreshSectionTabs();
+    }
+    else if (! playing && followedTag != 0)
+    {
+        followedTag = 0;
+        queuedSection = -1;
+        refreshSectionTabs();
+    }
+
+    if (playing && position >= 0.0 && playingSection == shownSection)
     {
         int beat = 0;
 
@@ -1153,6 +1267,14 @@ void JamPanel::timerCallback()
     {
         now = "Count-in: " + juce::String ((int) std::floor (position) + JamTrack::countInBeats + 1);
     }
+    else if (playing && tag == endingTag)
+    {
+        now = "Ending.";
+    }
+    else if (playing && playingSection != shownSection && playingSection >= 0)
+    {
+        now = "The band is playing " + sections[(size_t) playingSection].name + ". Click its tab to see it.";
+    }
     else if (slot >= 0)
     {
         const auto& chord = progression[(size_t) slot].chord;
@@ -1175,6 +1297,206 @@ void JamPanel::timerCallback()
 
     if (slot != shownSlot)
         shownSlot = slot;
+}
+
+//==============================================================================
+void JamPanel::refreshSectionTabs()
+{
+    // Tabs are made again only when the number of sections changes.
+    while (sectionTabs.size() > (int) sections.size())
+        sectionTabs.removeLast();
+
+    while (sectionTabs.size() < (int) sections.size())
+    {
+        const auto index = sectionTabs.size();
+        auto* tab = new SectionTab();
+        sectionTabs.add (tab);
+        tab->setColour (juce::TextButton::buttonOnColourId, Theme::accent.darker (0.2f));
+        tab->onClick = [this, index] { pickSection (index); };
+        tab->onRightClick = [this, index] { showSectionMenu (index); };
+        tab->setTooltip ("Click to see and edit this section's chords; while the band plays, it plays this "
+                         "section next. Right-click to rename or delete it.");
+        addAndMakeVisible (tab);
+    }
+
+    const auto playingSection = getPlayingSection();
+
+    for (int i = 0; i < sectionTabs.size(); ++i)
+    {
+        auto* tab = sectionTabs[i];
+        auto text = sections[(size_t) i].name;
+
+        if (i == playingSection)
+            text = juce::String::fromUTF8 ("\xe2\x96\xb6 ") + text;   // a play triangle
+        else if (i == queuedSection)
+            text << " (next)";
+
+        tab->setButtonText (text);
+        tab->setToggleState (i == shownSection, juce::dontSendNotification);
+        tab->setColour (juce::TextButton::buttonColourId, i == queuedSection ? Theme::warning.darker (0.6f) : Theme::raised);
+    }
+
+    addSectionButton.setEnabled ((int) sections.size() < maxSections);
+    endButton.setEnabled (track.isPlaying() && track.isLooping());
+    resized();
+}
+
+void JamPanel::showSection (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) sections.size()))
+        return;
+
+    sections[(size_t) shownSection].slots = progression;
+    shownSection = index;
+    progression = sections[(size_t) index].slots;
+    refreshProgressionBox();
+    refreshSectionTabs();
+    chart.repaint();
+}
+
+void JamPanel::pickSection (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) sections.size()))
+        return;
+
+    const auto playingSection = getPlayingSection();
+    showSection (index);
+
+    if (! track.isPlaying())
+    {
+        rebuild();
+        return;
+    }
+
+    // While playing: line up this section to come in at the end of the loop, or
+    // take back the one lined up by picking the section that is playing.
+    if (index == playingSection)
+    {
+        track.cancelQueued();
+        queuedSection = -1;
+    }
+    else
+    {
+        queuedSection = index;
+        track.queueArrangement (arrangementFor (index), false);
+    }
+
+    followedTag = track.getPlayingTag();
+    saveProgression();
+    refreshSectionTabs();
+}
+
+void JamPanel::addSection()
+{
+    if ((int) sections.size() >= maxSections)
+        return;
+
+    // The next name not used yet.
+    juce::String name;
+
+    for (const auto& candidate : sectionNames)
+    {
+        bool used = false;
+
+        for (const auto& section : sections)
+            used = used || section.name == candidate;
+
+        if (! used)
+        {
+            name = candidate;
+            break;
+        }
+    }
+
+    if (name.isEmpty())
+        name = "Part " + juce::String (sections.size() + 1);
+
+    sections[(size_t) shownSection].slots = progression;
+    sections.push_back ({ name, progression });
+    showSection ((int) sections.size() - 1);
+
+    if (! track.isPlaying())
+        rebuild();
+    else
+        saveProgression();
+}
+
+void JamPanel::showSectionMenu (int index)
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader (sections[(size_t) index].name);
+    menu.addItem (1, "Rename...");
+    menu.addItem (2, "Move left", index > 0);
+    menu.addItem (3, "Move right", index < (int) sections.size() - 1);
+    menu.addItem (4, "Delete", sections.size() > 1 && index != getPlayingSection());
+
+    juce::Component::SafePointer<JamPanel> safe (this);
+    auto* tab = sectionTabs[index];
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (tab), [safe, index] (int result)
+    {
+        if (safe == nullptr || ! juce::isPositiveAndBelow (index, (int) safe->sections.size()))
+            return;
+
+        auto& self = *safe;
+        self.sections[(size_t) self.shownSection].slots = self.progression;
+
+        if (result == 1)
+        {
+            dialogs::askForText ("Rename section", "A name for this section:", self.sections[(size_t) index].name,
+                                 [safe, index] (juce::String text)
+                                 {
+                                     text = text.trim().substring (0, 24);
+
+                                     if (safe != nullptr && text.isNotEmpty() && juce::isPositiveAndBelow (index, (int) safe->sections.size()))
+                                     {
+                                         safe->sections[(size_t) index].name = text;
+                                         safe->saveProgression();
+                                         safe->refreshSectionTabs();
+                                     }
+                                 });
+            return;
+        }
+
+        if (result == 2 || result == 3)
+        {
+            // Moving a section can't be done while the band plays one by number, so line-ups are dropped.
+            const auto other = result == 2 ? index - 1 : index + 1;
+            std::swap (self.sections[(size_t) index], self.sections[(size_t) other]);
+
+            if (self.shownSection == index)       self.shownSection = other;
+            else if (self.shownSection == other)  self.shownSection = index;
+
+            self.progression = self.sections[(size_t) self.shownSection].slots;
+            self.track.cancelQueued();
+            self.queuedSection = -1;
+            self.rebuild();
+            return;
+        }
+
+        if (result == 4 && self.sections.size() > 1)
+        {
+            self.sections.erase (self.sections.begin() + index);
+            self.track.cancelQueued();
+            self.queuedSection = -1;
+            self.shownSection = juce::jlimit (0, (int) self.sections.size() - 1, self.shownSection > index ? self.shownSection - 1 : self.shownSection);
+            self.progression = self.sections[(size_t) self.shownSection].slots;
+            self.refreshProgressionBox();
+            self.rebuild();
+        }
+    });
+}
+
+void JamPanel::endSong()
+{
+    if (! track.isPlaying() || ! track.isLooping())
+        return;
+
+    auto ending = arrangeEnding (key, style, { 0, key.mode == Mode::minor ? Quality::minor : Quality::major });
+    ending.tag = endingTag;
+    track.queueArrangement (std::move (ending), true);
+    queuedSection = -1;
+    refreshSectionTabs();
 }
 
 //==============================================================================
@@ -1259,9 +1581,30 @@ void JamPanel::resized()
         scales.setFont (juce::FontOptions (area.getHeight() < 110 || area.getWidth() < 200 ? 11.5f : 13.0f));
     }
 
-    // Chords
+    // Chords, with the section tabs above them.
     {
         auto area = inner (chartArea);
+        auto tabs = area.removeFromTop (26);
+        endButton.setBounds (tabs.removeFromRight (54));
+        tabs.removeFromRight (gap);
+
+        // Tabs share the row, up to a limit each, with the + after them.
+        {
+            auto row = tabs;
+            const auto count = sectionTabs.size();
+            const auto room = row.getWidth() - 26 - 4;
+            const auto each = count > 0 ? juce::jmin (110, (room - (count - 1) * 4) / count) : 0;
+
+            for (auto* tab : sectionTabs)
+            {
+                tab->setBounds (row.removeFromLeft (each));
+                row.removeFromLeft (4);
+            }
+
+            addSectionButton.setBounds (row.removeFromLeft (26));
+        }
+
+        area.removeFromTop (6);
         nowPlaying.setBounds (area.removeFromBottom (22));
         area.removeFromBottom (4);
         chart.setBounds (area);

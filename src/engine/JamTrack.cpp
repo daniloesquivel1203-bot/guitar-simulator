@@ -38,6 +38,7 @@ JamTrack::JamTrack()
 JamTrack::~JamTrack()
 {
     delete pending.exchange (nullptr);
+    delete queued.exchange (nullptr);
     delete retired.exchange (nullptr);
     delete pendingFont.exchange (nullptr);
     delete retiredFont.exchange (nullptr);
@@ -109,6 +110,18 @@ void JamTrack::setArrangement (jam::Arrangement arrangement)
     delete pending.exchange (new jam::Arrangement (std::move (arrangement)));
 }
 
+void JamTrack::queueArrangement (jam::Arrangement arrangement, bool atNextBar)
+{
+    collectGarbage();
+    queuedAtBar.store (atNextBar);
+    delete queued.exchange (new jam::Arrangement (std::move (arrangement)));
+}
+
+void JamTrack::cancelQueued()
+{
+    delete queued.exchange (nullptr);
+}
+
 void JamTrack::collectGarbage()
 {
     delete retired.exchange (nullptr);
@@ -129,6 +142,7 @@ void JamTrack::swapArrangement() noexcept
 
     retired.store (current.release());
     current.reset (fresh);
+    playingTag.store (current->tag);
 
     guitar.setDrive (current->guitarDrive);
     bass.setUpright (current->uprightBass);
@@ -261,11 +275,32 @@ void JamTrack::fireEvents (double from, double to, double samplesPerBeat, int ch
         return;
     }
 
-    const auto& events = current->events;
-    const auto length = current->lengthBeats;
-
     for (;;)
     {
+        const auto& events = current->events;
+        const auto length = current->lengthBeats;
+
+        // A lined-up arrangement can take over at the next bar line.
+        if (queuedAtBar.load (std::memory_order_relaxed) && queued.load (std::memory_order_relaxed) != nullptr)
+        {
+            const auto bar = std::ceil (juce::jmax (from, startBeat) / 4.0) * 4.0;
+
+            if (bar < to && bar < length)
+            {
+                while (cursor < events.size() && events[cursor].beat < bar)
+                    fire (events[cursor++], samplesPerBeat);
+
+                if (takeQueued())
+                {
+                    to -= bar;
+                    from = 0.0;
+                    cursor = 0;
+                    startBeat = 0.0;
+                    continue;
+                }
+            }
+        }
+
         const auto end = juce::jmin (to, length);
 
         while (cursor < events.size() && events[cursor].beat < end)
@@ -273,6 +308,20 @@ void JamTrack::fireEvents (double from, double to, double samplesPerBeat, int ch
 
         if (to < length)
             break;
+
+        // At the end of the loop, a lined-up arrangement takes over.
+        if (queued.load (std::memory_order_relaxed) != nullptr && takeQueued())
+        {
+            to -= length;
+            from = 0.0;
+            cursor = 0;
+            startBeat = 0.0;
+
+            if (to <= 0.0)
+                break;
+
+            continue;
+        }
 
         if (! current->loops)
         {
@@ -285,6 +334,7 @@ void JamTrack::fireEvents (double from, double to, double samplesPerBeat, int ch
 
         // Round to the top of the loop.
         to -= length;
+        from = 0.0;
         cursor = 0;
         startBeat = 0.0;
 
@@ -293,6 +343,31 @@ void JamTrack::fireEvents (double from, double to, double samplesPerBeat, int ch
     }
 
     position = to;
+}
+
+bool JamTrack::takeQueued() noexcept
+{
+    // The old loop goes to `retired` for the message thread to free; if that is
+    // still full, try again at the next chance.
+    if (retired.load() != nullptr)
+        return false;
+
+    auto* next = queued.exchange (nullptr);
+
+    if (next == nullptr)
+        return false;
+
+    retired.store (current.release());
+    current.reset (next);
+    lengthBeats.store (current->lengthBeats);
+    looping.store (current->loops);
+    playingTag.store (current->tag);
+
+    guitar.setDrive (current->guitarDrive);
+    bass.setUpright (current->uprightBass);
+    organ.setPercussive (current->percussiveOrgan);
+    soundFontBand.chooseSounds (*current);
+    return true;
 }
 
 void JamTrack::renderChunk (float* left, float* right, int numSamples, double samplesPerBeat, int chunkStart) noexcept

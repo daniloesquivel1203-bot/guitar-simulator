@@ -99,9 +99,36 @@ private:
     void showChordMenu (int slot, juce::Rectangle<int> screenArea);
     void addChord();
 
+    // Song sections (verse, chorus...), each with its own chords. The chart
+    // shows and edits one of them; `progression` is that one's chords.
+    struct Section
+    {
+        juce::String name;
+        jam::Progression slots;
+    };
+
+    static constexpr int maxSections = 6;
+    static constexpr int endingTag = -1;
+
+    void refreshSectionTabs();
+    void showSection (int index);
+    void pickSection (int index);
+    void showSectionMenu (int index);
+    void addSection();
+    void endSong();
+    jam::Arrangement arrangementFor (int section) const;
+    int getPlayingSection() const;
+
     jam::Key key;
     jam::Style style = jam::Style::rock;
     jam::Progression progression;
+    std::vector<Section> sections;
+    int shownSection = 0;
+    int queuedSection = -1;     // the section lined up to play next, or -1
+    int followedTag = 0;        // the playing section the chart last followed
+    juce::OwnedArray<juce::TextButton> sectionTabs;
+    juce::TextButton addSectionButton { "+" };
+    juce::TextButton endButton { "End" };
 
     AudioEngine& engine;
     JamTrack& track;

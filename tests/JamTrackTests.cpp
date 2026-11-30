@@ -537,6 +537,71 @@ TEST_CASE ("the band can start part-way through, with the count-in leading up to
     CHECK (juce::exactlyEqual (track.getPositionBeats(), 16.0));
 }
 
+TEST_CASE ("a lined-up section takes over at the end of the loop")
+{
+    JamTrack track;
+    track.prepare (rate);
+    auto verse = arrangement (Style::rock);   // 4 bars = 8 s at 120
+    verse.tag = 1;
+    track.setArrangement (verse);
+    track.start (false);
+    run (track, 1.0);
+    CHECK (track.getPlayingTag() == 1);
+
+    auto chorus = arrangement (Style::rock, "I - IV - V - IV");
+    chorus.tag = 2;
+    track.queueArrangement (chorus, false);
+    run (track, 6.8);
+    CHECK (track.getPlayingTag() == 1);   // still the verse at 7.8 s
+    CHECK (track.hasQueued());
+
+    run (track, 0.4);
+    CHECK (track.getPlayingTag() == 2);
+    CHECK (! track.hasQueued());
+    CHECK (track.getPositionBeats() < 1.0);
+    CHECK (track.isPlaying());
+    track.collectGarbage();
+}
+
+TEST_CASE ("an ending takes over at the next bar, rings and stops")
+{
+    JamTrack track;
+    track.prepare (rate);
+    track.setArrangement (arrangement (Style::rock));
+    track.start (false);
+    run (track, 2.5);   // in bar 2
+
+    auto ending = arrangeEnding ({ 0, Mode::major }, Style::rock);
+    ending.tag = -1;
+    track.queueArrangement (ending, true);
+    run (track, 1.4);
+    CHECK (track.getPlayingTag() != -1);   // bar 3 starts at 4 s
+
+    const auto hit = run (track, 0.3);
+    CHECK (track.getPlayingTag() == -1);
+    CHECK (hit.peak() > 0.05f);
+
+    // One bar later it has stopped by itself.
+    run (track, 2.0);
+    CHECK (! track.isPlaying());
+    track.collectGarbage();
+}
+
+TEST_CASE ("a lined-up section can be taken back")
+{
+    JamTrack track;
+    track.prepare (rate);
+    track.setArrangement (arrangement (Style::pop));
+    track.start (false);
+    run (track, 0.5);
+    track.queueArrangement (arrangement (Style::pop, "I - IV - V - IV"), false);
+    track.cancelQueued();
+    CHECK (! track.hasQueued());
+    run (track, 9.0);
+    CHECK (track.isPlaying());
+    CHECK (track.getPlayingTag() == 0);
+}
+
 TEST_CASE ("starting part-way without a count-in begins straight at that beat")
 {
     JamTrack track;

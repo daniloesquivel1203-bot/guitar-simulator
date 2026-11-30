@@ -30,6 +30,19 @@ public:
         place, so changing the key or a chord takes effect straight away. */
     void setArrangement (jam::Arrangement);
 
+    /** Lines up the next arrangement: it takes over at the end of the current
+        loop, or at the next bar line with `atNextBar`. Replaces anything
+        already lined up. Used to move between song sections and to end. */
+    void queueArrangement (jam::Arrangement, bool atNextBar);
+
+    /** Forgets a lined-up arrangement that hasn't started yet. */
+    void cancelQueued();
+
+    bool hasQueued() const noexcept   { return queued.load() != nullptr; }
+
+    /** The `tag` of the arrangement playing now. */
+    int getPlayingTag() const noexcept   { return playingTag.load(); }
+
     /** Starts at `fromBeat` (the top of the loop by default), after a bar of
         count-in clicks if asked. Notes that began before `fromBeat` are not
         played. During the count-in, getPositionBeats() runs up to `fromBeat`. */
@@ -96,7 +109,12 @@ private:
     void swapSoundFont() noexcept;
     double tempoAt (double beat, double fallback) const noexcept;
 
+    bool takeQueued() noexcept;
+
     std::atomic<jam::Arrangement*> pending { nullptr };
+    std::atomic<jam::Arrangement*> queued { nullptr };
+    std::atomic<bool> queuedAtBar { false };
+    std::atomic<int> playingTag { 0 };
     std::atomic<jam::Arrangement*> retired { nullptr };
     std::unique_ptr<jam::Arrangement> current;
 
