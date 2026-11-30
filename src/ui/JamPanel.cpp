@@ -270,7 +270,8 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     addAndMakeVisible (master);
 
     styleNoteLabel (mixNote);
-    mixNote.setText ("The band is heard and goes into recorded takes, but loops hold only your guitar.",
+    mixNote.setText ("The band is heard and goes into recorded takes, but loops hold only your guitar.\n"
+                     "Each loop layer has its own lane under the chords: press its x to drop it.",
                      juce::dontSendNotification);
     addAndMakeVisible (mixNote);
 
@@ -335,6 +336,10 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
         engine.getSettings().setValue (loopBarsKey, value);
     };
     addAndMakeVisible (loopBars);
+
+    layersView.setTooltip ("Each layer of the loop, oldest at the top. Press a layer's x to remove it; "
+                           "Overdub adds another.");
+    addAndMakeVisible (layersView);
 
     styleNoteLabel (loopStatus);
     loopStatus.setJustificationType (juce::Justification::centredLeft);
@@ -879,7 +884,8 @@ void JamPanel::ChordChart::paint (juce::Graphics& g)
         const auto beatWidth = getWidth() / (float) beatsPerRow;
         const auto beatsHere = juce::roundToInt (piece.area.getWidth() / beatWidth);
 
-        for (int b = 0; b < beatsHere; ++b)
+        // On short rows the ticks would run into the numeral, so they go.
+        for (int b = 0; b < (box.getHeight() >= 50.0f ? beatsHere : 0); ++b)
         {
             const auto tick = juce::Rectangle<float> (box.getX() + 8.0f + b * beatWidth, box.getBottom() - 8.0f, 4.0f, 4.0f);
             g.setColour (juce::Colours::white.withAlpha (0.25f));
@@ -982,6 +988,7 @@ void JamPanel::timerCallback()
     refreshLooper();
     refreshRecorder();
     repaint (loopBarArea);
+    layersView.repaint();
 
     const auto tempo = engine.getPractice().getMetronome().getBpm();
 
@@ -1054,16 +1061,17 @@ void JamPanel::resized()
 {
     auto content = getContentArea();
 
-    // Loop and record run along the bottom.
-    loopArea = content.removeFromBottom (100);
-    content.removeFromBottom (12);
-
     const auto sideWidth = (content.getWidth() - 2 * 16) * 26 / 100;
 
     setupArea = content.removeFromLeft (sideWidth);
     content.removeFromLeft (16);
     mixArea = content.removeFromRight (sideWidth);
     content.removeFromRight (16);
+
+    // The loops sit right under the chords, so layers are easy to add and drop
+    // while looking at the progression.
+    loopArea = content.removeFromBottom (juce::jlimit (200, 330, content.getHeight() * 45 / 100));
+    content.removeFromBottom (12);
     chartArea = content;
 
     const auto inner = [] (juce::Rectangle<int> column) { return column.reduced (12).withTrimmedTop (22); };
@@ -1105,20 +1113,22 @@ void JamPanel::resized()
         labelled (styleLabel, styleBox, nullptr);
         labelled (keyLabel, rootBox, &modeBox);
         labelled (progressionLabel, progressionBox, nullptr);
-        styleNote.setBounds (area);
+        styleNote.setBounds (area.removeFromTop (30));
+        area.removeFromTop (gap);
+
+        // The scales to play over the key, under the setup.
+        scales.setBounds (area.removeFromTop (juce::jmin (area.getHeight(), 96)));
     }
 
     // Chords
     {
         auto area = inner (chartArea);
-        scales.setBounds (area.removeFromBottom (78));
-        area.removeFromBottom (gap);
-        nowPlaying.setBounds (area.removeFromBottom (24));
-        area.removeFromBottom (gap);
+        nowPlaying.setBounds (area.removeFromBottom (22));
+        area.removeFromBottom (4);
         chart.setBounds (area);
     }
 
-    // Mix
+    // Mix, with take recording at the bottom.
     {
         auto area = inner (mixArea);
         auto soundRow = area.removeFromTop (rowHeight - 2);
@@ -1138,6 +1148,13 @@ void JamPanel::resized()
         masterLabel.setBounds (row.removeFromLeft (48));
         master.setBounds (row);
         area.removeFromTop (gap);
+
+        recordArea = area.removeFromBottom (30);
+        auto record = recordArea;
+        recordTime.setBounds (record.removeFromRight (64));
+        record.removeFromRight (gap);
+        recordButton.setBounds (record);
+        area.removeFromBottom (gap);
         mixNote.setBounds (area);
     }
 
@@ -1148,35 +1165,33 @@ void JamPanel::layoutLoopStrip()
 {
     auto area = loopArea.reduced (12).withTrimmedTop (22);
 
-    // Record take on the right, its time under it.
-    auto record = area.removeFromRight (130);
-    recordButton.setBounds (record.removeFromTop (30));
-    recordTime.setBounds (record.removeFromTop (28));
-    area.removeFromRight (16);
-
     auto top = area.removeFromTop (30);
-    loopBars.setBounds (top.removeFromRight (juce::jmin (170, top.getWidth() / 4)));
-    top.removeFromRight (gap);
+    // Record loop and Overdub have the longest words, so they get a little more room.
+    const auto unit = (float) (top.getWidth() - 4 * gap) / 5.0f;
+    const std::array<std::pair<juce::Button*, float>, 5> buttons { { { &loopButton, 1.25f }, { &overdubButton, 1.15f },
+                                                                   { &stopLoopButton, 0.87f }, { &undoLoopButton, 0.87f },
+                                                                   { &clearLoopButton, 0.86f } } };
 
-    const auto unit = (top.getWidth() - 4 * gap) / 6;
-    loopButton.setBounds (top.removeFromLeft (unit * 2));
-
-    for (auto* button : { &overdubButton, &stopLoopButton, &undoLoopButton })
+    for (const auto& [button, weight] : buttons)
     {
+        button->setBounds (button == &clearLoopButton ? top : top.removeFromLeft (juce::roundToInt (unit * weight)));
         top.removeFromLeft (gap);
-        button->setBounds (top.removeFromLeft (unit));
     }
 
-    top.removeFromLeft (gap);
-    clearLoopButton.setBounds (top);
+    area.removeFromTop (6);
+    auto settings = area.removeFromTop (26);
+    lockLoop.setBounds (settings.removeFromLeft (120));
+    settings.removeFromLeft (gap);
+    loopBars.setBounds (settings.removeFromLeft (juce::jmin (170, settings.getWidth() / 2)));
+
+    area.removeFromTop (4);
+    auto status = area.removeFromTop (22);
+    loopBarArea = juce::Rectangle<int> (status.getX(), status.getCentreY() - 3, juce::jmin (90, status.getWidth() / 4), 6);
+    status.removeFromLeft (loopBarArea.getWidth() + gap);
+    loopStatus.setBounds (status);
 
     area.removeFromTop (6);
-    auto bottom = area.removeFromTop (24);
-    lockLoop.setBounds (bottom.removeFromRight (loopBars.getWidth() + 20).withTrimmedRight (0));
-    bottom.removeFromRight (gap);
-    loopBarArea = juce::Rectangle<int> (bottom.getX(), bottom.getCentreY() - 3, juce::jmin (120, bottom.getWidth() / 4), 6);
-    bottom.removeFromLeft (loopBarArea.getWidth() + gap);
-    loopStatus.setBounds (bottom);
+    layersView.setBounds (area);
 }
 
 void JamPanel::paint (juce::Graphics& g)
@@ -1216,7 +1231,7 @@ void JamPanel::paint (juce::Graphics& g)
     for (auto [column, heading] : { std::pair { setupArea, "BAND" },
                                     std::pair { chartArea, "CHORDS" },
                                     std::pair { mixArea, "MIX" },
-                                    std::pair { loopArea, "LOOP AND RECORD" } })
+                                    std::pair { loopArea, "LOOPS" } })
     {
         g.setColour (Theme::sunken.withAlpha (0.6f));
         g.fillRoundedRectangle (column.toFloat(), 6.0f);

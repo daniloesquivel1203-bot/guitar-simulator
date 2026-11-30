@@ -168,12 +168,13 @@ made in the app, so nothing is downloaded.
   `Documents\Guitar Simulator\SoundFonts` (the first one there is used
   automatically) or pick **Load a SoundFont file...**. Songs use the same
   sound.
-- **Loop and record:** the looper and take recorder from the Practice panel
-  are along the bottom too. While the band plays, **Record loop** starts on
+- **Loops:** the looper from the Practice panel sits under the chord chart.
+  Each layer gets its own lane there; press a lane's **x** to drop a layer
+  you don't like and **Overdub** to add another. While the band plays, **Record loop** starts on
   the next bar and stops by itself after the whole progression (or 1, 2, 4
   or 8 bars), so the loop stays in time with the band. Untick **Lock to
-  bars** to start and stop it yourself. Loops hold only your guitar; takes
-  record everything you hear.
+  bars** to start and stop it yourself. Loops hold only your guitar.
+  **Record take**, under the mix, records everything you hear.
 - The tempo is the metronome's, so the click, the band and synced delays
   always agree. The band is heard and goes into recorded takes, but not into
   the looper. It keeps playing in other panels; a dot on the Jam button

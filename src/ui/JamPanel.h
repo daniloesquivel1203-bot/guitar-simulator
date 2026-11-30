@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../engine/AudioEngine.h"
+#include "LooperLayersView.h"
 #include "TonePanels.h"
 
 /** Jam tracks: pick a style, a key and a chord progression, and a backing band
@@ -94,7 +95,7 @@ private:
     JamTrack& track;
     TapTempo tapTempo;
 
-    juce::Rectangle<int> setupArea, chartArea, mixArea, loopArea, loopBarArea;
+    juce::Rectangle<int> setupArea, chartArea, mixArea, loopArea, loopBarArea, recordArea;
 
     // Setup
     juce::TextButton playButton { "Play" };
@@ -121,7 +122,8 @@ private:
     juce::Slider master;
     juce::Label mixNote;
 
-    // Loop and record, the same looper and recorder as the Practice panel
+    // Loops (under the chords) and take recording (under the mix): the same
+    // looper and recorder as the Practice panel
     juce::TextButton loopButton { "Record loop" };
     juce::TextButton overdubButton { "Overdub" };
     juce::TextButton stopLoopButton { "Stop" };
@@ -130,6 +132,7 @@ private:
     juce::ToggleButton lockLoop { "Lock to bars" };
     juce::ComboBox loopBars;
     juce::Label loopStatus;
+    LooperLayersView layersView { engine.getPractice().getLooper() };   // one lane per layer, each with an x to remove it
     juce::TextButton recordButton { "Record take" };
     juce::Label recordTime;
 
