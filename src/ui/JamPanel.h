@@ -73,6 +73,12 @@ private:
     void refreshRecorder();
     void toggleRecording();
     void layoutLoopStrip();
+    void refreshSoundBox();
+    void chooseSound();
+
+    /** Loads a SoundFont for the band, or the built-in sounds for an empty file,
+        and remembers the choice. Returns an error message, or an empty string. */
+    static juce::String useSoundFont (AudioEngine&, const juce::File&);
 
     void chooseStyle (int index);
     void chooseMode (jam::Mode);
@@ -107,6 +113,10 @@ private:
     // Mix
     std::array<juce::ToggleButton, jam::numInstruments> partButtons;
     std::array<juce::Slider, jam::numInstruments> partLevels;
+    juce::Label soundLabel { {}, "Sound" };
+    juce::ComboBox soundBox;
+    juce::Array<juce::File> soundFiles;   // soundBox item -> file, from id 2
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::Label masterLabel { {}, "Band" };
     juce::Slider master;
     juce::Label mixNote;

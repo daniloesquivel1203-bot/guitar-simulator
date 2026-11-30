@@ -17,6 +17,9 @@ const char* const countInKey = "jam.countIn";
 const char* const masterKey = "jam.masterDb";
 const char* const lockKey = "jam.loopLock";
 const char* const loopBarsKey = "jam.loopBars";
+const char* const soundFontKey = "jam.soundFont";
+constexpr int loadSoundId = 1000;
+constexpr int openFolderId = 1001;
 
 juce::String levelKey (int part)   { return "jam.levelDb." + juce::String (part); }
 juce::String onKey (int part)      { return "jam.on." + juce::String (part); }
@@ -87,6 +90,20 @@ void JamPanel::applySettings (AudioEngine& engine)
 
     if (settings.containsKey (masterKey))
         track.setMasterDb ((float) settings.getDoubleValue (masterKey));
+
+    // The band's sound: a SoundFont chosen before, or the first one in the
+    // SoundFonts folder, or the built-in instruments.
+    {
+        juce::File font;
+
+        if (settings.containsKey (soundFontKey))
+            font = juce::File (settings.getValue (soundFontKey));
+        else if (const auto found = jam::SoundFont::getDefaultFolder().findChildFiles (juce::File::findFiles, false, "*.sf2"); ! found.isEmpty())
+            font = found.getFirst();
+
+        if (font != juce::File() && font.existsAsFile())
+            useSoundFont (engine, font);
+    }
 
     engine.getPractice().setLoopsLockedToBand (settings.getBoolValue (lockKey, true));
     engine.getPractice().setLockedLoopBars (settings.getIntValue (loopBarsKey, 0));
@@ -204,6 +221,14 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     addAndMakeVisible (scales);
 
     // Mix
+    styleCaption (soundLabel);
+    addAndMakeVisible (soundLabel);
+    soundBox.setTooltip ("Built-in: instruments made in the app. A SoundFont (.sf2 file) plays recorded instruments and "
+                         "sounds more real. Put .sf2 files in Documents\\Guitar Simulator\\SoundFonts, or load one from anywhere.");
+    soundBox.onChange = [this] { chooseSound(); };
+    addAndMakeVisible (soundBox);
+    refreshSoundBox();
+
     for (int i = 0; i < numInstruments; ++i)
     {
         const auto instrument = (Instrument) i;
@@ -331,6 +356,97 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
 }
 
 JamPanel::~JamPanel() = default;
+
+juce::String JamPanel::useSoundFont (AudioEngine& engine, const juce::File& file)
+{
+    auto& track = engine.getPractice().getJamTrack();
+
+    if (file == juce::File())
+    {
+        track.setSoundFont (nullptr);
+        engine.getSettings().setValue (soundFontKey, juce::String());
+        return {};
+    }
+
+    juce::String error;
+    auto font = jam::SoundFont::load (file, error);
+
+    if (font == nullptr)
+        return error;
+
+    track.setSoundFont (std::move (font));
+    engine.getSettings().setValue (soundFontKey, file.getFullPathName());
+    return {};
+}
+
+void JamPanel::refreshSoundBox()
+{
+    soundBox.clear (juce::dontSendNotification);
+    soundFiles.clear();
+    soundBox.addItem ("Built-in", 1);
+
+    auto found = jam::SoundFont::getDefaultFolder().findChildFiles (juce::File::findFiles, false, "*.sf2");
+    const auto current = track.getSoundFontFile();
+
+    if (current != juce::File() && ! found.contains (current))
+        found.add (current);
+
+    for (const auto& file : found)
+    {
+        soundFiles.add (file);
+        soundBox.addItem (file.getFileNameWithoutExtension(), soundFiles.size() + 1);
+    }
+
+    soundBox.addSeparator();
+    soundBox.addItem ("Load a SoundFont file...", loadSoundId);
+    soundBox.addItem ("Open the SoundFonts folder", openFolderId);
+
+    const auto index = soundFiles.indexOf (current);
+    soundBox.setSelectedId (index >= 0 ? index + 2 : 1, juce::dontSendNotification);
+}
+
+void JamPanel::chooseSound()
+{
+    const auto id = soundBox.getSelectedId();
+
+    if (id == openFolderId)
+    {
+        const auto folder = jam::SoundFont::getDefaultFolder();
+        folder.createDirectory();
+        folder.startAsProcess();
+        refreshSoundBox();
+        return;
+    }
+
+    if (id == loadSoundId)
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Choose a SoundFont", jam::SoundFont::getDefaultFolder(), "*.sf2");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe = juce::Component::SafePointer<JamPanel> (this)] (const juce::FileChooser& c)
+                              {
+                                  if (safe == nullptr)
+                                      return;
+
+                                  if (const auto file = c.getResult(); file != juce::File())
+                                  {
+                                      const auto error = useSoundFont (safe->engine, file);
+
+                                      if (error.isNotEmpty())
+                                          dialogs::showMessage ("Could not use that SoundFont", error);
+                                  }
+
+                                  safe->refreshSoundBox();
+                              });
+        return;
+    }
+
+    const auto error = useSoundFont (engine, id >= 2 && id - 2 < soundFiles.size() ? soundFiles[id - 2] : juce::File());
+
+    if (error.isNotEmpty())
+        dialogs::showMessage ("Could not use that SoundFont", error);
+
+    refreshSoundBox();
+}
 
 void JamPanel::refreshLooper()
 {
@@ -1005,12 +1121,16 @@ void JamPanel::resized()
     // Mix
     {
         auto area = inner (mixArea);
+        auto soundRow = area.removeFromTop (rowHeight - 2);
+        soundLabel.setBounds (soundRow.removeFromLeft (48));
+        soundBox.setBounds (soundRow);
+        area.removeFromTop (gap);
 
         for (int i = 0; i < numInstruments; ++i)
         {
             partButtons[(size_t) i].setBounds (area.removeFromTop (rowHeight - 6));
-            partLevels[(size_t) i].setBounds (area.removeFromTop (rowHeight - 4));
-            area.removeFromTop (4);
+            partLevels[(size_t) i].setBounds (area.removeFromTop (rowHeight - 6));
+            area.removeFromTop (2);
         }
 
         area.removeFromTop (gap);

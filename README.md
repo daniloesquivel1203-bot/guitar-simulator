@@ -162,6 +162,18 @@ made in the app, so nothing is downloaded.
   chord's notes, the next chord, and scales that fit the key.
 - **Mix:** drums, bass, rhythm guitar, piano and organ each have an on/off
   switch and a level, and **Band** sets the whole band against your guitar.
+- **Sound:** *Built-in* uses instruments made in the app. For a more real
+  sound, choose a SoundFont: a `.sf2` file of recorded instruments. Free
+  General MIDI ones such as GeneralUser GS work well. Put them in
+  `Documents\Guitar Simulator\SoundFonts` (the first one there is used
+  automatically) or pick **Load a SoundFont file...**. Songs use the same
+  sound.
+- **Loop and record:** the looper and take recorder from the Practice panel
+  are along the bottom too. While the band plays, **Record loop** starts on
+  the next bar and stops by itself after the whole progression (or 1, 2, 4
+  or 8 bars), so the loop stays in time with the band. Untick **Lock to
+  bars** to start and stop it yourself. Loops hold only your guitar; takes
+  record everything you hear.
 - The tempo is the metronome's, so the click, the band and synced delays
   always agree. The band is heard and goes into recorded takes, but not into
   the looper. It keeps playing in other panels; a dot on the Jam button

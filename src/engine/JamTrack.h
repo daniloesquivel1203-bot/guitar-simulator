@@ -1,5 +1,6 @@
 #pragma once
 
+#include "JamSoundFont.h"
 #include "JamSynths.h"
 
 #include <atomic>
@@ -58,6 +59,13 @@ public:
     void setMasterDb (float db) noexcept   { masterDb.store (juce::jlimit (minLevelDb, maxLevelDb, db)); }
     float getMasterDb() const noexcept     { return masterDb.load(); }
 
+    /** Plays the band from a SoundFont, or with the built-in sounds when null.
+        Takes effect at the next audio block, even while playing. */
+    void setSoundFont (std::unique_ptr<jam::SoundFont>);
+
+    /** The SoundFont last handed over, or a null file for the built-in sounds. */
+    juce::File getSoundFontFile() const   { return soundFontFile; }
+
     /** Frees loops the audio thread has finished with. Call now and then. */
     void collectGarbage();
 
@@ -85,6 +93,7 @@ private:
     void fire (const jam::NoteEvent&, double samplesPerBeat) noexcept;
     void stopAllVoices() noexcept;
     void seekTo (double beat) noexcept;
+    void swapSoundFont() noexcept;
     double tempoAt (double beat, double fallback) const noexcept;
 
     std::atomic<jam::Arrangement*> pending { nullptr };
@@ -119,6 +128,14 @@ private:
     jam::synth::Guitar guitar;
     jam::synth::Keys keys;
     jam::synth::Organ organ;
+    jam::SoundFontBand soundFontBand;
+
+    std::atomic<jam::SoundFont*> pendingFont { nullptr };
+    std::atomic<jam::SoundFont*> retiredFont { nullptr };
+    std::atomic<bool> fontRequested { false };
+    std::unique_ptr<jam::SoundFont> currentFont;
+    juce::File soundFontFile;
+    std::array<float, chunk> fontLeft {}, fontRight {};
     juce::Reverb room;
 
     std::array<std::array<float, chunk>, jam::numInstruments> parts {};

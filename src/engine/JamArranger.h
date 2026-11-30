@@ -67,6 +67,11 @@ struct Arrangement
     bool uprightBass = false;
     bool percussiveOrgan = false;
 
+    /** General MIDI programs (0 to 127) for bass, guitar, piano and organ when
+        the band plays from a SoundFont, indexed by Instrument. -1 picks one
+        from the settings above. Drums always use the standard kit. */
+    std::array<int, numInstruments> programs { -1, -1, -1, -1, -1 };
+
     /** Jam tracks loop forever. A song with `loops` off plays once and stops. */
     bool loops = true;
 
