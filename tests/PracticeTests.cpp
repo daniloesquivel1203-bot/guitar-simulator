@@ -478,7 +478,7 @@ TEST_CASE ("overdub is its own button")
         REQUIRE (looper.getPosition() == 2400);
     }
 
-    SECTION ("pressing it again keeps the layer")
+    SECTION ("pressing it again keeps the layer and starts the next one")
     {
         looper.pressMain();
         runLooper (looper, constant (0.25f, 24000));
@@ -486,9 +486,15 @@ TEST_CASE ("overdub is its own button")
         looper.pressOverdub();
         runLooper (looper, constant (0.1f, 24000));
         looper.pressOverdub();
+        runLooper (looper, constant (0.1f, 640));
+        REQUIRE (looper.getState() == Looper::State::overdubbing);
+        REQUIRE (looper.getNumLayers() == 3);
+
+        // Play (the main button) ends it and keeps that layer too.
+        looper.pressMain();
         runLooper (looper, constant (0.0f, 640));
         REQUIRE (looper.getState() == Looper::State::playing);
-        REQUIRE (looper.getNumLayers() == 2);
+        REQUIRE (looper.getNumLayers() == 3);
     }
 }
 

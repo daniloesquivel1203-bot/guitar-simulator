@@ -723,14 +723,60 @@ TEST_CASE ("locked, Overdub starts and stops on bar lines")
     CHECK (tools.getLooper().getState() == Looper::State::overdubbing);
     CHECK (! tools.isLooperWaitingForBar());
 
-    // Pressed again mid-bar at 7.3 s: it keeps going until the bar at 8 s.
-    runTools (tools, 1.0);
-    tools.pressLooperOverdub();
-    runTools (tools, 0.5);
+    // With nothing more pressed, it records one pass of the loop and ends at 8 s.
+    runTools (tools, 1.5);
     CHECK (tools.getLooper().getState() == Looper::State::overdubbing);
     runTools (tools, 0.4);
     CHECK (tools.getLooper().getState() == Looper::State::playing);
     CHECK (tools.getLooper().getNumLayers() == 2);
+}
+
+TEST_CASE ("locked, each Overdub press is a new layer")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.getMetronome().setBpm (120.0);
+    tools.setLockedLoopBars (2);
+    tools.getJamTrack().setArrangement (arrangement (Style::rock));
+    tools.getJamTrack().start (false);
+    runTools (tools, 0.1);
+
+    // A two-bar (4 s) loop from 2 s to 6 s.
+    tools.pressLooperMain();
+    runTools (tools, 6.2);
+    REQUIRE (tools.getLooper().getState() == Looper::State::playing);
+
+    // Overdub from the bar at 8 s.
+    tools.pressLooperOverdub();
+    runTools (tools, 2.0);
+    CHECK (tools.getLooper().getState() == Looper::State::overdubbing);
+    CHECK (tools.getLooper().getNumLayers() == 2);
+
+    // Pressed again at 9.3 s: layer 2 is kept and layer 3 starts at the bar at 10 s.
+    runTools (tools, 1.0);
+    tools.pressLooperOverdub();
+    runTools (tools, 0.5);
+    CHECK (tools.getLooper().getNumLayers() == 2);
+    runTools (tools, 0.4);
+    CHECK (tools.getLooper().getState() == Looper::State::overdubbing);
+    CHECK (tools.getLooper().getNumLayers() == 3);
+
+    // Record loop ends it at the next bar line (12 s), keeping layer 3.
+    runTools (tools, 1.0);
+    tools.pressLooperMain();
+    runTools (tools, 0.5);
+    CHECK (tools.getLooper().getState() == Looper::State::overdubbing);
+    runTools (tools, 0.6);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    CHECK (tools.getLooper().getNumLayers() == 3);
+
+    // A new overdub records one whole pass (two bars, 14 s to 18 s) and ends itself.
+    tools.pressLooperOverdub();
+    runTools (tools, 3.0);
+    CHECK (tools.getLooper().getState() == Looper::State::overdubbing);
+    runTools (tools, 3.0);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    CHECK (tools.getLooper().getNumLayers() == 4);
 }
 
 TEST_CASE ("stopping the band before it comes in forgets the Record loop press")

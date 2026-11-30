@@ -179,8 +179,10 @@ something is still on.
   ticked, **Record loop** starts on the next bar (and if the band isn't
   playing, starts the band and records from its first bar, after the
   count-in) and stops by itself after the whole progression (or 1, 2, 4 or
-  8 bars), so the loop stays in time with the band. **Overdub** waits for
-  the next bar line too, both to start and to stop. Untick **Lock to
+  8 bars), so the loop stays in time with the band. Each press of **Overdub** starts a new layer (pressed during an
+  overdub, it keeps that layer and starts the next); **Record loop** or
+  **Stop** ends it. Locked to bars, an overdub starts on the next bar line
+  and ends by itself after one pass of the loop. Untick **Lock to
   bars** to start and stop it yourself. Loops hold only your guitar.
   Each lane also has **M** to mute that layer and a level bar (drag it,
   double-click for 0 dB) to balance the layers.

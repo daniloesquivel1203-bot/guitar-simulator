@@ -499,8 +499,9 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     };
     addAndMakeVisible (loopButton);
 
-    overdubButton.setTooltip ("Adds a new layer on top of the loop. Press again to keep it. "
-                              "Locked to bars, it starts and stops on the next bar line.");
+    overdubButton.setTooltip ("Adds a new layer on top of the loop. Each press starts another layer; "
+                              "Record loop or Stop ends it. Locked to bars, it starts on the next bar line "
+                              "and ends by itself after one pass of the loop.");
     overdubButton.onClick = [&tools] { tools.pressLooperOverdub(); };
     addAndMakeVisible (overdubButton);
 

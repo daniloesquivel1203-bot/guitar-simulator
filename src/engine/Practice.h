@@ -114,7 +114,8 @@ public:
         Does nothing while the loop is already playing. */
     void pressMain()   { post (Command::main); }
 
-    /** Starts or ends an overdub. While the first pass is recording, this closes
+    /** Starts an overdub. During an overdub, it keeps that layer and starts the
+        next one (the main button or Stop ends it). While the first pass is recording, this closes
         the loop and goes straight into an overdub; after a stop, it plays from
         the start and overdubs. Does nothing until there is a loop. */
     void pressOverdub()  { post (Command::overdub); }
@@ -409,6 +410,9 @@ private:
     std::atomic<bool> lockedRecording { false };
     int barsRecorded = 0;
     int barsWanted = 0;
+    bool lockedOverdub = false;   // a locked overdub ends by itself after one pass
+    int overdubBars = 0;
+    int overdubBarsWanted = 0;
 
     juce::AudioBuffer<float> band;
 };
