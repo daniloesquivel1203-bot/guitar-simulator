@@ -390,8 +390,9 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     };
     addAndMakeVisible (loopButton);
 
-    overdubButton.setTooltip ("Adds a new layer on top of the loop. Press again to keep it.");
-    overdubButton.onClick = [&looper] { looper.pressOverdub(); };
+    overdubButton.setTooltip ("Adds a new layer on top of the loop. Press again to keep it. "
+                              "Locked to bars, it starts and stops on the next bar line.");
+    overdubButton.onClick = [&tools] { tools.pressLooperOverdub(); };
     addAndMakeVisible (overdubButton);
 
     stopLoopButton.setTooltip ("Stops the loop. The band keeps playing.");
@@ -596,14 +597,15 @@ void JamPanel::refreshLooper()
         case Looper::State::playing:
             action = "Playing";
             colour = Theme::good.darker (0.3f);
-            text = "Looping " + juce::String (seconds, 1) + " s, " + juce::String (looper.getNumLayers())
+            text = waiting ? juce::String ("Overdub starts on the next bar.") : "Looping " + juce::String (seconds, 1) + " s, " + juce::String (looper.getNumLayers())
                    + (looper.getNumLayers() == 1 ? " layer." : " layers.") + " Overdub adds another.";
             break;
 
         case Looper::State::overdubbing:
             action = "Play";
             colour = Theme::good.darker (0.3f);
-            text = "Overdubbing. Press Overdub or Play to keep it, Undo to drop it.";
+            text = waiting ? "Overdubbing. It stops at the next bar."
+                           : "Overdubbing. Press Overdub or Play to keep it, Undo to drop it.";
             break;
 
         case Looper::State::stopped:

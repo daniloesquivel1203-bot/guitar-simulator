@@ -290,7 +290,7 @@ void Looper::runCommands() noexcept
     if (audioCommand && ! heldCommand.has_value())
     {
         audioCommand = false;
-        heldCommand = Message { Command::main, 0 };
+        heldCommand = Message { audioCommandIsOverdub ? Command::overdub : Command::main, 0 };
     }
 
     if (heldCommand.has_value())
@@ -889,6 +889,7 @@ void PracticeTools::prepare (double sampleRate, int maxBlockSize)
     jamTrack.prepare (sampleRate);
     band.setSize (2, juce::jmax (1, maxBlockSize), false, false, true);
     pressQueued.store (false);
+    overdubQueued.store (false);
     awaitingBand.store (false);
     waitingForBar.store (false);
     lockedRecording.store (false);
@@ -924,10 +925,34 @@ void PracticeTools::pressLooperMain (bool countIn)
     }
 }
 
+void PracticeTools::pressLooperOverdub()
+{
+    const auto state = looper.getState();
+    const bool hasLoop = state == Looper::State::playing || state == Looper::State::overdubbing;
+
+    if (lockToBand.load() && jamTrack.isPlaying() && hasLoop)
+    {
+        // A second press before the bar line takes the first one back.
+        if (overdubQueued.exchange (false))
+        {
+            waitingForBar.store (pressQueued.load());
+            return;
+        }
+
+        overdubQueued.store (true);
+        waitingForBar.store (true);
+    }
+    else
+    {
+        looper.pressOverdub();
+    }
+}
+
 void PracticeTools::runLooper (float* left, float* right, int numSamples) noexcept
 {
     const auto bar = jamTrack.getBarLineOffset();
     int split = -1;
+    bool splitIsOverdub = false;
 
     // The band was asked to start but hasn't yet: keep waiting for its first bar.
     if (awaitingBand.load())
@@ -949,6 +974,12 @@ void PracticeTools::runLooper (float* left, float* right, int numSamples) noexce
 
         if (lockedRecording.load() && split < 0)
             split = 0;
+
+        if (split < 0 && overdubQueued.exchange (false))
+        {
+            split = 0;
+            splitIsOverdub = true;
+        }
 
         lockedRecording.store (false);
     }
@@ -976,6 +1007,12 @@ void PracticeTools::runLooper (float* left, float* right, int numSamples) noexce
             split = bar;
             lockedRecording.store (false);
         }
+        else if (overdubQueued.exchange (false))
+        {
+            // Overdubs start and stop on bar lines too.
+            split = bar;
+            splitIsOverdub = true;
+        }
     }
 
     if (split < 0 || split >= numSamples)
@@ -987,11 +1024,15 @@ void PracticeTools::runLooper (float* left, float* right, int numSamples) noexce
         if (split > 0)
             looper.process (left, right, left, right, split);
 
-        looper.pressMainFromAudioThread();
+        if (splitIsOverdub)
+            looper.pressOverdubFromAudioThread();
+        else
+            looper.pressMainFromAudioThread();
+
         looper.process (left + split, right + split, left + split, right + split, numSamples - split);
     }
 
-    if (! pressQueued.load())
+    if (! pressQueued.load() && ! overdubQueued.load())
         waitingForBar.store (false);
 }
 

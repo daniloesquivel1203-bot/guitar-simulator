@@ -129,7 +129,10 @@ public:
 
     /** Audio thread only: the main button, pressed at the start of the next
         process() call. Used to start and close loops exactly on a bar line. */
-    void pressMainFromAudioThread() noexcept   { audioCommand = true; }
+    void pressMainFromAudioThread() noexcept      { audioCommand = true; audioCommandIsOverdub = false; }
+
+    /** Audio thread only: the Overdub button, the same way. */
+    void pressOverdubFromAudioThread() noexcept   { audioCommand = true; audioCommandIsOverdub = true; }
 
     void setLevelDb (float db) noexcept   { levelDb.store (juce::jlimit (minLevelDb, maxLevelDb, db)); }
     float getLevelDb() const noexcept     { return levelDb.load(); }
@@ -229,6 +232,7 @@ private:
     std::array<Message, 64> commands {};
     std::optional<Message> heldCommand;
     bool audioCommand = false;
+    bool audioCommandIsOverdub = false;
 
     std::atomic<State> state { State::empty };
     std::atomic<float> levelDb { 0.0f };
@@ -351,6 +355,10 @@ public:
 
     /** Message thread: forgets a Record loop press that is still waiting for
         the band to start, for when the band is stopped before it comes in. */
+    /** Message thread: the looper's Overdub button. While the band plays and
+        loops are locked to it, overdubs start and stop on the next bar line. */
+    void pressLooperOverdub();
+
     void cancelLooperWaitForBand() noexcept
     {
         if (awaitingBand.exchange (false))
@@ -379,6 +387,7 @@ private:
     std::atomic<bool> lockToBand { true };
     std::atomic<int> lockedBars { 0 };
     std::atomic<bool> pressQueued { false };
+    std::atomic<bool> overdubQueued { false };
     std::atomic<bool> awaitingBand { false };   // a press that started the band, until the band is heard
     std::atomic<bool> waitingForBar { false };
     std::atomic<bool> lockedRecording { false };
