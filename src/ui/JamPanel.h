@@ -69,6 +69,16 @@ private:
     void refreshTransport();
     void refreshInfo();
     void refreshProgressionBox();
+    void refreshLooper();
+    void refreshRecorder();
+    void toggleRecording();
+    void layoutLoopStrip();
+    void refreshSoundBox();
+    void chooseSound();
+
+    /** Loads a SoundFont for the band, or the built-in sounds for an empty file,
+        and remembers the choice. Returns an error message, or an empty string. */
+    static juce::String useSoundFont (AudioEngine&, const juce::File&);
 
     void chooseStyle (int index);
     void chooseMode (jam::Mode);
@@ -84,7 +94,7 @@ private:
     JamTrack& track;
     TapTempo tapTempo;
 
-    juce::Rectangle<int> setupArea, chartArea, mixArea;
+    juce::Rectangle<int> setupArea, chartArea, mixArea, loopArea, loopBarArea;
 
     // Setup
     juce::TextButton playButton { "Play" };
@@ -103,9 +113,25 @@ private:
     // Mix
     std::array<juce::ToggleButton, jam::numInstruments> partButtons;
     std::array<juce::Slider, jam::numInstruments> partLevels;
+    juce::Label soundLabel { {}, "Sound" };
+    juce::ComboBox soundBox;
+    juce::Array<juce::File> soundFiles;   // soundBox item -> file, from id 2
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::Label masterLabel { {}, "Band" };
     juce::Slider master;
     juce::Label mixNote;
+
+    // Loop and record, the same looper and recorder as the Practice panel
+    juce::TextButton loopButton { "Record loop" };
+    juce::TextButton overdubButton { "Overdub" };
+    juce::TextButton stopLoopButton { "Stop" };
+    juce::TextButton undoLoopButton { "Undo" };
+    juce::TextButton clearLoopButton { "Clear" };
+    juce::ToggleButton lockLoop { "Lock to bars" };
+    juce::ComboBox loopBars;
+    juce::Label loopStatus;
+    juce::TextButton recordButton { "Record take" };
+    juce::Label recordTime;
 
     std::vector<int> presetIndexes;   // progression box item -> getProgressionPresets() index
     int shownSlot = -2;

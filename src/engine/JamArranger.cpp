@@ -330,6 +330,26 @@ int bassRoot (const ChordNotes& c)
     return above (c.rootPc, 28);   // from the low E string up
 }
 
+/** General MIDI sounds for each style, when the band plays from a SoundFont. */
+std::array<int, numInstruments> soundFontPrograms (Style style)
+{
+    // drums (unused), bass, guitar, piano, organ
+    switch (style)
+    {
+        case Style::rock:      return { -1, 34, 29, 0, 18 };
+        case Style::hardRock:  return { -1, 34, 30, 0, 18 };
+        case Style::blues:     return { -1, 33, 29, 0, 17 };
+        case Style::jazz:      return { -1, 32, 26, 0, 16 };
+        case Style::funk:      return { -1, 33, 27, 4, 16 };
+        case Style::pop:       return { -1, 33, 25, 0, 16 };
+        case Style::country:   return { -1, 33, 25, 0, 16 };
+        case Style::reggae:    return { -1, 33, 27, 4, 17 };
+        case Style::ballad:    return { -1, 33, 25, 0, 16 };
+    }
+
+    return { -1, 33, 27, 0, 16 };
+}
+
 //==============================================================================
 class Builder
 {
@@ -357,6 +377,7 @@ public:
         result.guitarDrive = patterns.guitarDrive;
         result.uprightBass = patterns.uprightBass;
         result.percussiveOrgan = patterns.percussiveOrgan;
+        result.programs = soundFontPrograms (style);
 
         if (progression.empty())
             return result;

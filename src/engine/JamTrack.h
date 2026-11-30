@@ -1,5 +1,6 @@
 #pragma once
 
+#include "JamSoundFont.h"
 #include "JamSynths.h"
 
 #include <atomic>
@@ -58,6 +59,13 @@ public:
     void setMasterDb (float db) noexcept   { masterDb.store (juce::jlimit (minLevelDb, maxLevelDb, db)); }
     float getMasterDb() const noexcept     { return masterDb.load(); }
 
+    /** Plays the band from a SoundFont, or with the built-in sounds when null.
+        Takes effect at the next audio block, even while playing. */
+    void setSoundFont (std::unique_ptr<jam::SoundFont>);
+
+    /** The SoundFont last handed over, or a null file for the built-in sounds. */
+    juce::File getSoundFontFile() const   { return soundFontFile; }
+
     /** Frees loops the audio thread has finished with. Call now and then. */
     void collectGarbage();
 
@@ -65,6 +73,11 @@ public:
     /** Adds the band to `left` and `right` (which may be the same buffer).
         `bpm` is used unless the arrangement has its own tempo map. */
     void process (float* left, float* right, int numSamples, double bpm) noexcept;
+
+    /** Where the band crossed a bar line in the last process() call, in samples
+        from the start of that block, or -1 if it did not. The first beat after
+        the count-in counts, the count-in itself does not. */
+    int getBarLineOffset() const noexcept   { return barLineOffset; }
 
     /** True once after the band has started, so the metronome can line up with it. */
     bool takeStartedFlag() noexcept   { return justStarted.exchange (false); }
@@ -75,11 +88,12 @@ private:
 
     void applyRequests() noexcept;
     void swapArrangement() noexcept;
-    void renderChunk (float* left, float* right, int numSamples, double samplesPerBeat) noexcept;
-    void fireEvents (double from, double to, double samplesPerBeat) noexcept;
+    void renderChunk (float* left, float* right, int numSamples, double samplesPerBeat, int chunkStart) noexcept;
+    void fireEvents (double from, double to, double samplesPerBeat, int chunkStart) noexcept;
     void fire (const jam::NoteEvent&, double samplesPerBeat) noexcept;
     void stopAllVoices() noexcept;
     void seekTo (double beat) noexcept;
+    void swapSoundFont() noexcept;
     double tempoAt (double beat, double fallback) const noexcept;
 
     std::atomic<jam::Arrangement*> pending { nullptr };
@@ -102,7 +116,8 @@ private:
 
     double sampleRate = 48000.0;
     double position = 0.0;
-    double startBeat = 0.0;   // where the band comes in after the count-in
+    double startBeat = 0.0;
+    int barLineOffset = -1;   // where the band comes in after the count-in
     size_t cursor = 0;
     bool running = false;
     bool stopping = false;
@@ -113,6 +128,14 @@ private:
     jam::synth::Guitar guitar;
     jam::synth::Keys keys;
     jam::synth::Organ organ;
+    jam::SoundFontBand soundFontBand;
+
+    std::atomic<jam::SoundFont*> pendingFont { nullptr };
+    std::atomic<jam::SoundFont*> retiredFont { nullptr };
+    std::atomic<bool> fontRequested { false };
+    std::unique_ptr<jam::SoundFont> currentFont;
+    juce::File soundFontFile;
+    std::array<float, chunk> fontLeft {}, fontRight {};
     juce::Reverb room;
 
     std::array<std::array<float, chunk>, jam::numInstruments> parts {};

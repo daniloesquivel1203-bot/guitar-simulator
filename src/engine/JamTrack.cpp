@@ -39,6 +39,28 @@ JamTrack::~JamTrack()
 {
     delete pending.exchange (nullptr);
     delete retired.exchange (nullptr);
+    delete pendingFont.exchange (nullptr);
+    delete retiredFont.exchange (nullptr);
+}
+
+void JamTrack::setSoundFont (std::unique_ptr<jam::SoundFont> font)
+{
+    collectGarbage();
+    soundFontFile = font != nullptr ? font->getFile() : juce::File();
+    delete pendingFont.exchange (font.release());
+    fontRequested.store (true);
+}
+
+void JamTrack::swapSoundFont() noexcept
+{
+    if (! fontRequested.load() || retiredFont.load() != nullptr)
+        return;
+
+    fontRequested.store (false);
+    soundFontBand.stopAll();
+    retiredFont.store (currentFont.release());
+    currentFont.reset (pendingFont.exchange (nullptr));
+    soundFontBand.use (currentFont.get(), current.get());
 }
 
 void JamTrack::prepare (double newSampleRate)
@@ -50,6 +72,7 @@ void JamTrack::prepare (double newSampleRate)
     guitar.prepare (sampleRate);
     keys.prepare (sampleRate);
     organ.prepare (sampleRate);
+    soundFontBand.prepare (sampleRate);
 
     room.setSampleRate (sampleRate);
     juce::Reverb::Parameters params;
@@ -89,6 +112,7 @@ void JamTrack::setArrangement (jam::Arrangement arrangement)
 void JamTrack::collectGarbage()
 {
     delete retired.exchange (nullptr);
+    delete retiredFont.exchange (nullptr);
 }
 
 //==============================================================================
@@ -109,6 +133,7 @@ void JamTrack::swapArrangement() noexcept
     guitar.setDrive (current->guitarDrive);
     bass.setUpright (current->uprightBass);
     organ.setPercussive (current->percussiveOrgan);
+    soundFontBand.chooseSounds (*current);
 
     if (running && position >= startBeat)
         seekTo (std::fmod (position, current->lengthBeats));
@@ -138,6 +163,7 @@ void JamTrack::stopAllVoices() noexcept
     guitar.stopAll();
     keys.stopAll();
     organ.stopAll();
+    soundFontBand.stopAll();
 }
 
 void JamTrack::applyRequests() noexcept
@@ -179,6 +205,12 @@ void JamTrack::fire (const jam::NoteEvent& e, double samplesPerBeat) noexcept
 
     const auto length = (int) (e.lengthBeats * samplesPerBeat);
 
+    if (soundFontBand.isActive())
+    {
+        soundFontBand.play (e, length);
+        return;
+    }
+
     switch (e.instrument)
     {
         case Instrument::drums:
@@ -206,8 +238,17 @@ void JamTrack::fire (const jam::NoteEvent& e, double samplesPerBeat) noexcept
     }
 }
 
-void JamTrack::fireEvents (double from, double to, double samplesPerBeat) noexcept
+void JamTrack::fireEvents (double from, double to, double samplesPerBeat, int chunkStart) noexcept
 {
+    // Note the first bar line in the block, for a looper that keeps in time with the band.
+    if (barLineOffset < 0)
+    {
+        const auto line = std::ceil (from / 4.0) * 4.0;
+
+        if (line >= startBeat && line < to)
+            barLineOffset = chunkStart + (int) ((line - from) * samplesPerBeat);
+    }
+
     // The count-in: a stick click on each beat before the loop starts.
     if (from < startBeat)
         for (auto beat = std::ceil (from - startBeat); beat < juce::jmin (to - startBeat, 0.0); beat += 1.0)
@@ -254,7 +295,7 @@ void JamTrack::fireEvents (double from, double to, double samplesPerBeat) noexce
     position = to;
 }
 
-void JamTrack::renderChunk (float* left, float* right, int numSamples, double samplesPerBeat) noexcept
+void JamTrack::renderChunk (float* left, float* right, int numSamples, double samplesPerBeat, int chunkStart) noexcept
 {
     for (auto& part : parts)
         std::fill (part.begin(), part.begin() + numSamples, 0.0f);
@@ -264,7 +305,7 @@ void JamTrack::renderChunk (float* left, float* right, int numSamples, double sa
     std::fill (sendRight.begin(), sendRight.begin() + numSamples, 0.0f);
 
     if (running && current != nullptr)
-        fireEvents (position, position + numSamples / samplesPerBeat, samplesPerBeat);
+        fireEvents (position, position + numSamples / samplesPerBeat, samplesPerBeat, chunkStart);
 
     drums.render (parts[(size_t) Instrument::drums].data(), drumRight.data(), numSamples);
     bass.render (parts[(size_t) Instrument::bass].data(), numSamples);
@@ -336,6 +377,36 @@ void JamTrack::renderChunk (float* left, float* right, int numSamples, double sa
         gains[p] = target;
     }
 
+    // A SoundFont band mixes its own instruments, at the same levels.
+    if (soundFontBand.isActive())
+    {
+        std::array<float, jam::numInstruments> fontGains {};
+
+        for (size_t p = 0; p < fontGains.size(); ++p)
+            fontGains[p] = gains[p] * fade;
+
+        std::fill (fontLeft.begin(), fontLeft.begin() + numSamples, 0.0f);
+        std::fill (fontRight.begin(), fontRight.begin() + numSamples, 0.0f);
+        soundFontBand.render (fontLeft.data(), fontRight.data(), numSamples, fontGains);
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const auto l = fontLeft[(size_t) i], r = fontRight[(size_t) i];
+            sendLeft[(size_t) i] += l * 0.12f;
+            sendRight[(size_t) i] += r * 0.12f;
+
+            if (mono)
+            {
+                left[i] += 0.5f * (l + r);
+            }
+            else
+            {
+                left[i] += l;
+                right[i] += r;
+            }
+        }
+    }
+
     fade = stopping || fadeEnd > 0.0f ? fadeEnd : 1.0f;
 
     if (! stopping && ! running)
@@ -372,13 +443,15 @@ double JamTrack::tempoAt (double beat, double fallback) const noexcept
 void JamTrack::process (float* left, float* right, int numSamples, double bpm) noexcept
 {
     swapArrangement();
+    swapSoundFont();
     applyRequests();
+    barLineOffset = -1;
 
     for (int offset = 0; offset < numSamples; offset += chunk)
     {
         const auto count = juce::jmin (chunk, numSamples - offset);
         const auto samplesPerBeat = 60.0 * sampleRate / juce::jlimit (20.0, 400.0, tempoAt (position, bpm));
-        renderChunk (left + offset, right + offset, count, samplesPerBeat);
+        renderChunk (left + offset, right + offset, count, samplesPerBeat, offset);
     }
 
     positionBeats.store (position);

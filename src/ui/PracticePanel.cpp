@@ -134,7 +134,7 @@ PracticePanel::PracticePanel (AudioEngine& engineToUse)
     auto& looper = tools.getLooper();
 
     loopButton.setTooltip ("Press to record a phrase, then press Play to start it looping.");
-    loopButton.onClick = [&looper] { looper.pressMain(); };
+    loopButton.onClick = [this] { tools.pressLooperMain(); };
     addAndMakeVisible (loopButton);
 
     overdubButton.setTooltip ("Starts adding a new layer on top of the loop. Press again to keep it.");

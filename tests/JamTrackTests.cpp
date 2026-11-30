@@ -404,6 +404,13 @@ TEST_CASE ("render a demo of each style", "[.demo]")
         JamTrack track;
         track.prepare (rate);
         track.setArrangement (arrange (preset (style.suggestedProgression).slots, { style.suggestedMode == Mode::minor ? 9 : 4, style.suggestedMode }, style.style));
+
+        // JAM_DEMO_SOUNDFONT=path plays the demo from a SoundFont.
+        if (const auto sf = juce::SystemStats::getEnvironmentVariable ("JAM_DEMO_SOUNDFONT", {}); sf.isNotEmpty())
+        {
+            juce::String error;
+            track.setSoundFont (SoundFont::load (juce::File (sf), error));
+        }
         // JAM_DEMO_SOLO=n plays only instrument n (0 drums ... 4 organ).
         const auto solo = juce::SystemStats::getEnvironmentVariable ("JAM_DEMO_SOLO", {});
 
@@ -540,4 +547,136 @@ TEST_CASE ("starting part-way without a count-in begins straight at that beat")
     CHECK (track.getPositionBeats() > 6.0);
     CHECK (track.getPositionBeats() < 6.5);
     CHECK (run (track, 1.0).peak() > 0.01f);
+}
+
+//==============================================================================
+namespace
+{
+/** Runs the practice tools with a steady "guitar" tone in, for `seconds`. */
+void runTools (PracticeTools& tools, double seconds)
+{
+    std::vector<float> left (block), right (block);
+    const auto blocks = (int) (seconds * rate / block);
+
+    for (int b = 0; b < blocks; ++b)
+    {
+        std::fill (left.begin(), left.end(), 0.1f);
+        std::fill (right.begin(), right.end(), 0.1f);
+        tools.process (nullptr, left.data(), right.data(), block, false);
+    }
+}
+}
+
+TEST_CASE ("a loop locked to the band starts on a bar line and lasts the whole progression")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.getMetronome().setBpm (120.0);
+    tools.getJamTrack().setArrangement (arrangement (Style::rock));   // 4 bars = 8 s at 120
+    tools.getJamTrack().start (false);
+    runTools (tools, 0.5);
+
+    tools.pressLooperMain();
+    CHECK (tools.isLooperWaitingForBar());
+    runTools (tools, 1.0);
+    CHECK (tools.getLooper().getState() == Looper::State::empty);   // waiting for bar 2 at 2 s
+
+    runTools (tools, 1.0);
+    CHECK (tools.getLooper().getState() == Looper::State::recording);
+    CHECK (tools.isLooperRecordingLocked());
+    CHECK (! tools.isLooperWaitingForBar());
+
+    // It closes by itself four bars later, exactly 8 seconds long.
+    runTools (tools, 8.0);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    CHECK (std::abs (tools.getLooper().getLength() - (int) (8.0 * rate)) <= block);
+}
+
+TEST_CASE ("a locked loop can be set to a number of bars")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.getMetronome().setBpm (120.0);
+    tools.setLockedLoopBars (1);
+    tools.getJamTrack().setArrangement (arrangement (Style::rock));
+    tools.getJamTrack().start (false);
+    runTools (tools, 0.1);
+
+    tools.pressLooperMain();
+    runTools (tools, 6.0);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    CHECK (std::abs (tools.getLooper().getLength() - (int) (2.0 * rate)) <= block);
+}
+
+TEST_CASE ("without the band, or unlocked, the looper starts straight away")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.pressLooperMain();
+    runTools (tools, 0.1);
+    CHECK (tools.getLooper().getState() == Looper::State::recording);
+
+    PracticeTools unlocked;
+    unlocked.prepare (rate, block);
+    unlocked.setLoopsLockedToBand (false);
+    unlocked.getJamTrack().setArrangement (arrangement (Style::rock));
+    unlocked.getJamTrack().start (false);
+    runTools (unlocked, 0.5);
+    unlocked.pressLooperMain();
+    runTools (unlocked, 0.1);
+    CHECK (unlocked.getLooper().getState() == Looper::State::recording);
+}
+
+//==============================================================================
+TEST_CASE ("a file that is not a SoundFont is refused with a message")
+{
+    const auto file = juce::File::createTempFile (".sf2");
+    file.replaceWithText ("this is not a SoundFont, just some text that is long enough");
+
+    juce::String error;
+    CHECK (SoundFont::load (file, error) == nullptr);
+    CHECK (error.isNotEmpty());
+
+    error.clear();
+    CHECK (SoundFont::load (juce::File::getCurrentWorkingDirectory().getChildFile ("missing.sf2"), error) == nullptr);
+    CHECK (error.isNotEmpty());
+    file.deleteFile();
+}
+
+// Needs a General MIDI SoundFont; set JAM_TEST_SOUNDFONT to its path to run it.
+TEST_CASE ("the band plays every style from a SoundFont")
+{
+    const auto path = juce::SystemStats::getEnvironmentVariable ("JAM_TEST_SOUNDFONT", {});
+
+    if (path.isEmpty())
+    {
+        SKIP ("JAM_TEST_SOUNDFONT is not set");
+    }
+
+    for (const auto& style : getStyles())
+    {
+        INFO (style.name);
+        juce::String error;
+        auto font = SoundFont::load (juce::File (path), error);
+        REQUIRE (font != nullptr);
+
+        JamTrack track;
+        track.prepare (rate);
+        track.setArrangement (arrange (preset (style.suggestedProgression).slots, { 4, style.suggestedMode }, style.style));
+        track.setSoundFont (std::move (font));
+
+        for (int i = 0; i < numInstruments; ++i)
+            track.setOn ((Instrument) i, true);
+
+        track.start (false);
+        const auto r = run (track, 6.0, style.suggestedBpm);
+        CHECK (r.finite());
+        CHECK (r.peak() > 0.05f);
+        CHECK (r.peak() < 1.0f);
+
+        // Switching back to the built-in sounds while playing.
+        track.setSoundFont (nullptr);
+        CHECK (run (track, 1.0).finite());
+        track.collectGarbage();
+    }
 }
