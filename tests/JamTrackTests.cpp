@@ -680,3 +680,41 @@ TEST_CASE ("the band plays every style from a SoundFont")
         track.collectGarbage();
     }
 }
+
+// Needs JAM_TEST_SOUNDFONT. A long run must not go quiet as voices fill up,
+// and the drum channel must play the drum kit rather than an instrument.
+TEST_CASE ("a SoundFont band keeps playing loop after loop, with real drums")
+{
+    const auto path = juce::SystemStats::getEnvironmentVariable ("JAM_TEST_SOUNDFONT", {});
+
+    if (path.isEmpty())
+    {
+        SKIP ("JAM_TEST_SOUNDFONT is not set");
+    }
+
+    juce::String error;
+    auto font = SoundFont::load (juce::File (path), error);
+    REQUIRE (font != nullptr);
+    const auto* fontPtr = font.get();
+
+    JamTrack track;
+    track.prepare (rate);
+    const auto& style = getStyleInfo (Style::rock);
+    track.setArrangement (arrange (preset (style.suggestedProgression).slots, { 4, style.suggestedMode }, style.style));
+    track.setSoundFont (std::move (font));
+
+    for (int i = 0; i < numInstruments; ++i)
+        track.setOn ((Instrument) i, true);
+
+    track.start (false);
+    const auto r = run (track, 90.0, 120.0);
+    const auto first = r.rms (0, (size_t) (16 * rate));
+    const auto last = r.rms ((size_t) (74 * rate), (size_t) (90 * rate));
+    INFO ("first 16 s " << first << ", last 16 s " << last);
+    CHECK (last > first * 0.7f);
+    CHECK (last < first * 1.4f);
+
+    // The drum channel's sound comes from the percussion bank.
+    CHECK (fontPtr->channelPlaysDrumKit (9));
+    CHECK (! fontPtr->channelPlaysDrumKit (0));
+}
