@@ -66,6 +66,11 @@ public:
         `bpm` is used unless the arrangement has its own tempo map. */
     void process (float* left, float* right, int numSamples, double bpm) noexcept;
 
+    /** Where the band crossed a bar line in the last process() call, in samples
+        from the start of that block, or -1 if it did not. The first beat after
+        the count-in counts, the count-in itself does not. */
+    int getBarLineOffset() const noexcept   { return barLineOffset; }
+
     /** True once after the band has started, so the metronome can line up with it. */
     bool takeStartedFlag() noexcept   { return justStarted.exchange (false); }
 
@@ -75,8 +80,8 @@ private:
 
     void applyRequests() noexcept;
     void swapArrangement() noexcept;
-    void renderChunk (float* left, float* right, int numSamples, double samplesPerBeat) noexcept;
-    void fireEvents (double from, double to, double samplesPerBeat) noexcept;
+    void renderChunk (float* left, float* right, int numSamples, double samplesPerBeat, int chunkStart) noexcept;
+    void fireEvents (double from, double to, double samplesPerBeat, int chunkStart) noexcept;
     void fire (const jam::NoteEvent&, double samplesPerBeat) noexcept;
     void stopAllVoices() noexcept;
     void seekTo (double beat) noexcept;
@@ -102,7 +107,8 @@ private:
 
     double sampleRate = 48000.0;
     double position = 0.0;
-    double startBeat = 0.0;   // where the band comes in after the count-in
+    double startBeat = 0.0;
+    int barLineOffset = -1;   // where the band comes in after the count-in
     size_t cursor = 0;
     bool running = false;
     bool stopping = false;

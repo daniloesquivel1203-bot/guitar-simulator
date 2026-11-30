@@ -541,3 +541,81 @@ TEST_CASE ("starting part-way without a count-in begins straight at that beat")
     CHECK (track.getPositionBeats() < 6.5);
     CHECK (run (track, 1.0).peak() > 0.01f);
 }
+
+//==============================================================================
+namespace
+{
+/** Runs the practice tools with a steady "guitar" tone in, for `seconds`. */
+void runTools (PracticeTools& tools, double seconds)
+{
+    std::vector<float> left (block), right (block);
+    const auto blocks = (int) (seconds * rate / block);
+
+    for (int b = 0; b < blocks; ++b)
+    {
+        std::fill (left.begin(), left.end(), 0.1f);
+        std::fill (right.begin(), right.end(), 0.1f);
+        tools.process (nullptr, left.data(), right.data(), block, false);
+    }
+}
+}
+
+TEST_CASE ("a loop locked to the band starts on a bar line and lasts the whole progression")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.getMetronome().setBpm (120.0);
+    tools.getJamTrack().setArrangement (arrangement (Style::rock));   // 4 bars = 8 s at 120
+    tools.getJamTrack().start (false);
+    runTools (tools, 0.5);
+
+    tools.pressLooperMain();
+    CHECK (tools.isLooperWaitingForBar());
+    runTools (tools, 1.0);
+    CHECK (tools.getLooper().getState() == Looper::State::empty);   // waiting for bar 2 at 2 s
+
+    runTools (tools, 1.0);
+    CHECK (tools.getLooper().getState() == Looper::State::recording);
+    CHECK (tools.isLooperRecordingLocked());
+    CHECK (! tools.isLooperWaitingForBar());
+
+    // It closes by itself four bars later, exactly 8 seconds long.
+    runTools (tools, 8.0);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    CHECK (std::abs (tools.getLooper().getLength() - (int) (8.0 * rate)) <= block);
+}
+
+TEST_CASE ("a locked loop can be set to a number of bars")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.getMetronome().setBpm (120.0);
+    tools.setLockedLoopBars (1);
+    tools.getJamTrack().setArrangement (arrangement (Style::rock));
+    tools.getJamTrack().start (false);
+    runTools (tools, 0.1);
+
+    tools.pressLooperMain();
+    runTools (tools, 6.0);
+    CHECK (tools.getLooper().getState() == Looper::State::playing);
+    CHECK (std::abs (tools.getLooper().getLength() - (int) (2.0 * rate)) <= block);
+}
+
+TEST_CASE ("without the band, or unlocked, the looper starts straight away")
+{
+    PracticeTools tools;
+    tools.prepare (rate, block);
+    tools.pressLooperMain();
+    runTools (tools, 0.1);
+    CHECK (tools.getLooper().getState() == Looper::State::recording);
+
+    PracticeTools unlocked;
+    unlocked.prepare (rate, block);
+    unlocked.setLoopsLockedToBand (false);
+    unlocked.getJamTrack().setArrangement (arrangement (Style::rock));
+    unlocked.getJamTrack().start (false);
+    runTools (unlocked, 0.5);
+    unlocked.pressLooperMain();
+    runTools (unlocked, 0.1);
+    CHECK (unlocked.getLooper().getState() == Looper::State::recording);
+}

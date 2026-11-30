@@ -186,6 +186,7 @@ void Looper::prepare (double newSampleRate)
     length = pos = 0;
     liveSlot = foldSource = foldTarget = -1;
     heldCommand.reset();
+    audioCommand = false;
     state.store (State::empty);
     loopLength.store (0);
     position.store (0);
@@ -286,6 +287,12 @@ void Looper::runCommands() noexcept
     doBackgroundWork();
 
     // A command waiting for a free layer runs first, to keep commands in order.
+    if (audioCommand && ! heldCommand.has_value())
+    {
+        audioCommand = false;
+        heldCommand = Message { Command::main, 0 };
+    }
+
     if (heldCommand.has_value())
     {
         if (needsFreeSlot (*heldCommand) && findFreeSlot() < 0)
@@ -880,14 +887,122 @@ void PracticeTools::prepare (double sampleRate, int maxBlockSize)
     looper.prepare (sampleRate);
     recorder.prepare (sampleRate, maxBlockSize);
     jamTrack.prepare (sampleRate);
+    band.setSize (2, juce::jmax (1, maxBlockSize), false, false, true);
+    pressQueued.store (false);
+    waitingForBar.store (false);
+    lockedRecording.store (false);
+}
+
+void PracticeTools::pressLooperMain()
+{
+    const auto state = looper.getState();
+    const bool lockable = lockToBand.load() && jamTrack.isPlaying()
+                          && (state == Looper::State::empty || lockedRecording.load());
+
+    if (lockable)
+    {
+        pressQueued.store (true);
+        waitingForBar.store (true);
+    }
+    else
+    {
+        looper.pressMain();
+    }
+}
+
+void PracticeTools::runLooper (float* left, float* right, int numSamples) noexcept
+{
+    const auto bar = jamTrack.getBarLineOffset();
+    int split = -1;
+
+    if (! jamTrack.isPlaying())
+    {
+        // The band stopped: a loop that was waiting for it starts or closes now.
+        if (pressQueued.exchange (false))
+            split = 0;
+
+        if (lockedRecording.load() && split < 0)
+            split = 0;
+
+        lockedRecording.store (false);
+    }
+    else if (bar >= 0)
+    {
+        if (pressQueued.exchange (false))
+        {
+            split = bar;
+
+            if (looper.getState() == Looper::State::empty)
+            {
+                // Recording starts on this bar line and stops after a whole number of bars.
+                const auto progressionBars = juce::roundToInt (jamTrack.getLengthBeats() / 4.0);
+                barsWanted = lockedBars.load() > 0 ? lockedBars.load() : juce::jmax (1, progressionBars);
+                barsRecorded = 0;
+                lockedRecording.store (true);
+            }
+            else
+            {
+                lockedRecording.store (false);
+            }
+        }
+        else if (lockedRecording.load() && ++barsRecorded >= barsWanted)
+        {
+            split = bar;
+            lockedRecording.store (false);
+        }
+    }
+
+    if (split < 0 || split >= numSamples)
+    {
+        looper.process (left, right, left, right, numSamples);
+    }
+    else
+    {
+        if (split > 0)
+            looper.process (left, right, left, right, split);
+
+        looper.pressMainFromAudioThread();
+        looper.process (left + split, right + split, left + split, right + split, numSamples - split);
+    }
+
+    if (! pressQueued.load())
+        waitingForBar.store (false);
 }
 
 void PracticeTools::process (const float* dry, float* left, float* right, int numSamples, bool muted) noexcept
 {
-    looper.process (left, right, left, right, numSamples);
+    // Blocks bigger than the space set aside are done in pieces.
+    if (numSamples > band.getNumSamples())
+    {
+        for (int offset = 0; offset < numSamples; offset += band.getNumSamples())
+        {
+            const auto count = juce::jmin (band.getNumSamples(), numSamples - offset);
+            process (dry != nullptr ? dry + offset : nullptr, left + offset, right == left ? left + offset : right + offset, count, muted);
+        }
 
-    // The band comes after the looper, so loops hold only the guitar.
-    jamTrack.process (left, right, numSamples, metronome.getBpm());
+        return;
+    }
+
+    // The band is made first, so the looper knows where its bar lines fall,
+    // but it is added after the looper, so loops hold only the guitar.
+    auto* bandLeft = band.getWritePointer (0);
+    auto* bandRight = band.getWritePointer (1);
+    juce::FloatVectorOperations::clear (bandLeft, numSamples);
+    juce::FloatVectorOperations::clear (bandRight, numSamples);
+    jamTrack.process (bandLeft, bandRight, numSamples, metronome.getBpm());
+
+    runLooper (left, right, numSamples);
+
+    if (right == left)
+    {
+        juce::FloatVectorOperations::addWithMultiply (left, bandLeft, 0.5f, numSamples);
+        juce::FloatVectorOperations::addWithMultiply (left, bandRight, 0.5f, numSamples);
+    }
+    else
+    {
+        juce::FloatVectorOperations::add (left, bandLeft, numSamples);
+        juce::FloatVectorOperations::add (right, bandRight, numSamples);
+    }
 
     // A clicking metronome lines up with the band when it starts.
     if (jamTrack.takeStartedFlag())

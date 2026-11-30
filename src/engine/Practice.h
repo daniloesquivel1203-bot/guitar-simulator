@@ -127,6 +127,10 @@ public:
         The last remaining layer stays; Clear is what removes that. */
     void removeLayer (int layerId)  { post (Command::removeLayer, layerId); }
 
+    /** Audio thread only: the main button, pressed at the start of the next
+        process() call. Used to start and close loops exactly on a bar line. */
+    void pressMainFromAudioThread() noexcept   { audioCommand = true; }
+
     void setLevelDb (float db) noexcept   { levelDb.store (juce::jlimit (minLevelDb, maxLevelDb, db)); }
     float getLevelDb() const noexcept     { return levelDb.load(); }
 
@@ -224,6 +228,7 @@ private:
     juce::AbstractFifo commandFifo { 64 };
     std::array<Message, 64> commands {};
     std::optional<Message> heldCommand;
+    bool audioCommand = false;
 
     std::atomic<State> state { State::empty };
     std::atomic<float> levelDb { 0.0f };
@@ -325,6 +330,24 @@ public:
     TakeRecorder& getRecorder() noexcept     { return recorder; }
     JamTrack& getJamTrack() noexcept         { return jamTrack; }
 
+    /** Message thread: the looper's main button. While the band plays and
+        loops are locked to it, recording starts on the next bar line and the
+        loop closes by itself after a whole number of bars. */
+    void pressLooperMain();
+
+    void setLoopsLockedToBand (bool shouldLock) noexcept   { lockToBand.store (shouldLock); }
+    bool areLoopsLockedToBand() const noexcept             { return lockToBand.load(); }
+
+    /** Bars in a locked loop, or 0 for the band's whole progression. */
+    void setLockedLoopBars (int bars) noexcept   { lockedBars.store (juce::jmax (0, bars)); }
+    int getLockedLoopBars() const noexcept       { return lockedBars.load(); }
+
+    /** True while the looper waits for the next bar line to start or close. */
+    bool isLooperWaitingForBar() const noexcept  { return waitingForBar.load(); }
+
+    /** True while a locked loop records and will close by itself. */
+    bool isLooperRecordingLocked() const noexcept  { return lockedRecording.load(); }
+
     /** `dry` is the raw guitar input (may be null). `left` and `right` hold the
         chain's output on entry and the final output on return. With `muted`
         nothing is heard, but the looper and recorder keep running. */
@@ -335,4 +358,16 @@ private:
     Looper looper;
     TakeRecorder recorder;
     JamTrack jamTrack;
+
+    void runLooper (float* left, float* right, int numSamples) noexcept;
+
+    std::atomic<bool> lockToBand { true };
+    std::atomic<int> lockedBars { 0 };
+    std::atomic<bool> pressQueued { false };
+    std::atomic<bool> waitingForBar { false };
+    std::atomic<bool> lockedRecording { false };
+    int barsRecorded = 0;
+    int barsWanted = 0;
+
+    juce::AudioBuffer<float> band;
 };

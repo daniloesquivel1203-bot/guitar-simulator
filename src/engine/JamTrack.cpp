@@ -206,8 +206,17 @@ void JamTrack::fire (const jam::NoteEvent& e, double samplesPerBeat) noexcept
     }
 }
 
-void JamTrack::fireEvents (double from, double to, double samplesPerBeat) noexcept
+void JamTrack::fireEvents (double from, double to, double samplesPerBeat, int chunkStart) noexcept
 {
+    // Note the first bar line in the block, for a looper that keeps in time with the band.
+    if (barLineOffset < 0)
+    {
+        const auto line = std::ceil (from / 4.0) * 4.0;
+
+        if (line >= startBeat && line < to)
+            barLineOffset = chunkStart + (int) ((line - from) * samplesPerBeat);
+    }
+
     // The count-in: a stick click on each beat before the loop starts.
     if (from < startBeat)
         for (auto beat = std::ceil (from - startBeat); beat < juce::jmin (to - startBeat, 0.0); beat += 1.0)
@@ -254,7 +263,7 @@ void JamTrack::fireEvents (double from, double to, double samplesPerBeat) noexce
     position = to;
 }
 
-void JamTrack::renderChunk (float* left, float* right, int numSamples, double samplesPerBeat) noexcept
+void JamTrack::renderChunk (float* left, float* right, int numSamples, double samplesPerBeat, int chunkStart) noexcept
 {
     for (auto& part : parts)
         std::fill (part.begin(), part.begin() + numSamples, 0.0f);
@@ -264,7 +273,7 @@ void JamTrack::renderChunk (float* left, float* right, int numSamples, double sa
     std::fill (sendRight.begin(), sendRight.begin() + numSamples, 0.0f);
 
     if (running && current != nullptr)
-        fireEvents (position, position + numSamples / samplesPerBeat, samplesPerBeat);
+        fireEvents (position, position + numSamples / samplesPerBeat, samplesPerBeat, chunkStart);
 
     drums.render (parts[(size_t) Instrument::drums].data(), drumRight.data(), numSamples);
     bass.render (parts[(size_t) Instrument::bass].data(), numSamples);
@@ -373,12 +382,13 @@ void JamTrack::process (float* left, float* right, int numSamples, double bpm) n
 {
     swapArrangement();
     applyRequests();
+    barLineOffset = -1;
 
     for (int offset = 0; offset < numSamples; offset += chunk)
     {
         const auto count = juce::jmin (chunk, numSamples - offset);
         const auto samplesPerBeat = 60.0 * sampleRate / juce::jlimit (20.0, 400.0, tempoAt (position, bpm));
-        renderChunk (left + offset, right + offset, count, samplesPerBeat);
+        renderChunk (left + offset, right + offset, count, samplesPerBeat, offset);
     }
 
     positionBeats.store (position);

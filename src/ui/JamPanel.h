@@ -69,6 +69,10 @@ private:
     void refreshTransport();
     void refreshInfo();
     void refreshProgressionBox();
+    void refreshLooper();
+    void refreshRecorder();
+    void toggleRecording();
+    void layoutLoopStrip();
 
     void chooseStyle (int index);
     void chooseMode (jam::Mode);
@@ -84,7 +88,7 @@ private:
     JamTrack& track;
     TapTempo tapTempo;
 
-    juce::Rectangle<int> setupArea, chartArea, mixArea;
+    juce::Rectangle<int> setupArea, chartArea, mixArea, loopArea, loopBarArea;
 
     // Setup
     juce::TextButton playButton { "Play" };
@@ -106,6 +110,18 @@ private:
     juce::Label masterLabel { {}, "Band" };
     juce::Slider master;
     juce::Label mixNote;
+
+    // Loop and record, the same looper and recorder as the Practice panel
+    juce::TextButton loopButton { "Record loop" };
+    juce::TextButton overdubButton { "Overdub" };
+    juce::TextButton stopLoopButton { "Stop" };
+    juce::TextButton undoLoopButton { "Undo" };
+    juce::TextButton clearLoopButton { "Clear" };
+    juce::ToggleButton lockLoop { "Lock to bars" };
+    juce::ComboBox loopBars;
+    juce::Label loopStatus;
+    juce::TextButton recordButton { "Record take" };
+    juce::Label recordTime;
 
     std::vector<int> presetIndexes;   // progression box item -> getProgressionPresets() index
     int shownSlot = -2;

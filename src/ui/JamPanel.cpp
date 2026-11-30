@@ -1,5 +1,7 @@
 #include "JamPanel.h"
 
+#include "Dialogs.h"
+
 #include "PracticePanel.h"
 #include "Theme.h"
 
@@ -13,6 +15,8 @@ const char* const modeKey = "jam.mode";
 const char* const progressionKey = "jam.progression";
 const char* const countInKey = "jam.countIn";
 const char* const masterKey = "jam.masterDb";
+const char* const lockKey = "jam.loopLock";
+const char* const loopBarsKey = "jam.loopBars";
 
 juce::String levelKey (int part)   { return "jam.levelDb." + juce::String (part); }
 juce::String onKey (int part)      { return "jam.on." + juce::String (part); }
@@ -83,6 +87,9 @@ void JamPanel::applySettings (AudioEngine& engine)
 
     if (settings.containsKey (masterKey))
         track.setMasterDb ((float) settings.getDoubleValue (masterKey));
+
+    engine.getPractice().setLoopsLockedToBand (settings.getBoolValue (lockKey, true));
+    engine.getPractice().setLockedLoopBars (settings.getIntValue (loopBarsKey, 0));
 
     // The band follows the metronome's tempo, so bring back the last one used.
     if (settings.containsKey ("practice.bpm"))
@@ -238,7 +245,7 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     addAndMakeVisible (master);
 
     styleNoteLabel (mixNote);
-    mixNote.setText ("The band is heard and goes into recorded takes, but not into the looper.",
+    mixNote.setText ("The band is heard and goes into recorded takes, but loops hold only your guitar.",
                      juce::dontSendNotification);
     addAndMakeVisible (mixNote);
 
@@ -248,10 +255,193 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
 
     rebuild();
     refreshTransport();
+    // Loop and record
+    auto& tools = engine.getPractice();
+    auto& looper = tools.getLooper();
+
+    loopButton.setTooltip ("Records a loop of your playing over the band. Locked to the band, it starts on the next bar "
+                           "and stops by itself after the loop length; otherwise press again to start it looping.");
+    loopButton.onClick = [&tools] { tools.pressLooperMain(); };
+    addAndMakeVisible (loopButton);
+
+    overdubButton.setTooltip ("Adds a new layer on top of the loop. Press again to keep it.");
+    overdubButton.onClick = [&looper] { looper.pressOverdub(); };
+    addAndMakeVisible (overdubButton);
+
+    stopLoopButton.setTooltip ("Stops the loop. The band keeps playing.");
+    stopLoopButton.onClick = [&looper] { looper.pressStop(); };
+    addAndMakeVisible (stopLoopButton);
+
+    undoLoopButton.setTooltip ("Takes back the newest layer.");
+    undoLoopButton.onClick = [&looper] { looper.pressUndo(); };
+    addAndMakeVisible (undoLoopButton);
+
+    clearLoopButton.setTooltip ("Throws the loop away so you can record a new one.");
+    clearLoopButton.onClick = [&looper] { looper.pressClear(); };
+    addAndMakeVisible (clearLoopButton);
+
+    lockLoop.setToggleState (tools.areLoopsLockedToBand(), juce::dontSendNotification);
+    lockLoop.setTooltip ("While the band plays, loops start on a bar line and last a whole number of bars, "
+                         "so they stay in time with the band.");
+    lockLoop.onClick = [this, &tools]
+    {
+        tools.setLoopsLockedToBand (lockLoop.getToggleState());
+        engine.getSettings().setValue (lockKey, lockLoop.getToggleState());
+        loopBars.setEnabled (lockLoop.getToggleState());
+    };
+    addAndMakeVisible (lockLoop);
+
+    loopBars.addItem ("Whole progression", 1);
+    loopBars.addItem ("1 bar", 2);
+    loopBars.addItem ("2 bars", 3);
+    loopBars.addItem ("4 bars", 4);
+    loopBars.addItem ("8 bars", 5);
+    {
+        const auto bars = tools.getLockedLoopBars();
+        loopBars.setSelectedId (bars == 1 ? 2 : bars == 2 ? 3 : bars == 4 ? 4 : bars == 8 ? 5 : 1, juce::dontSendNotification);
+    }
+    loopBars.setTooltip ("How long a locked loop is.");
+    loopBars.setEnabled (tools.areLoopsLockedToBand());
+    loopBars.onChange = [this, &tools]
+    {
+        static const std::array<int, 5> bars { 0, 1, 2, 4, 8 };
+        const auto value = bars[(size_t) juce::jlimit (0, 4, loopBars.getSelectedId() - 1)];
+        tools.setLockedLoopBars (value);
+        engine.getSettings().setValue (loopBarsKey, value);
+    };
+    addAndMakeVisible (loopBars);
+
+    styleNoteLabel (loopStatus);
+    loopStatus.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (loopStatus);
+
+    recordButton.setColour (juce::TextButton::buttonOnColourId, Theme::danger);
+    recordButton.setTooltip ("Records what you hear (guitar, loop and band) plus the plain guitar to WAV files, "
+                             "in the same folder as the Practice panel's takes.");
+    recordButton.onClick = [this] { toggleRecording(); };
+    addAndMakeVisible (recordButton);
+
+    recordTime.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    recordTime.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (recordTime);
+
+    refreshLooper();
+    refreshRecorder();
     startTimerHz (30);
 }
 
 JamPanel::~JamPanel() = default;
+
+void JamPanel::refreshLooper()
+{
+    auto& tools = engine.getPractice();
+    auto& looper = tools.getLooper();
+    const auto state = looper.getState();
+    const auto rate = looper.getSampleRate();
+    const auto seconds = rate > 0.0 ? looper.getLength() / rate : 0.0;
+    const auto waiting = tools.isLooperWaitingForBar();
+
+    juce::String action, text;
+    auto colour = Theme::raised;
+
+    switch (state)
+    {
+        case Looper::State::empty:
+            action = waiting ? "Waiting..." : "Record loop";
+            colour = Theme::danger.withMultipliedSaturation (0.7f);
+            text = waiting ? "Recording starts on the next bar."
+                 : track.isPlaying() && tools.areLoopsLockedToBand() ? "Press Record loop and it starts on the next bar."
+                                                                     : "Press Record loop, play, then press Play to loop it.";
+            break;
+
+        case Looper::State::recording:
+            action = waiting ? "Waiting..." : tools.isLooperRecordingLocked() ? "Recording" : "Play";
+            colour = Theme::good.darker (0.3f);
+            text = "Recording  " + juce::String (seconds, 1) + " s"
+                   + (tools.isLooperRecordingLocked() ? juce::String (". It loops by itself at the end.") : juce::String());
+            break;
+
+        case Looper::State::playing:
+            action = "Playing";
+            colour = Theme::good.darker (0.3f);
+            text = "Looping " + juce::String (seconds, 1) + " s, " + juce::String (looper.getNumLayers())
+                   + (looper.getNumLayers() == 1 ? " layer." : " layers.") + " Overdub adds another.";
+            break;
+
+        case Looper::State::overdubbing:
+            action = "Play";
+            colour = Theme::good.darker (0.3f);
+            text = "Overdubbing. Press Overdub or Play to keep it, Undo to drop it.";
+            break;
+
+        case Looper::State::stopped:
+            action = "Play";
+            colour = Theme::good.darker (0.3f);
+            text = "Loop stopped and kept.";
+            break;
+    }
+
+    if (loopButton.getButtonText() != action)
+        loopButton.setButtonText (action);
+
+    loopButton.setColour (juce::TextButton::buttonColourId, colour);
+    loopButton.setEnabled (state != Looper::State::playing && ! (state == Looper::State::recording && tools.isLooperRecordingLocked() && waiting));
+
+    if (loopStatus.getText() != text)
+        loopStatus.setText (text, juce::dontSendNotification);
+
+    const bool hasLoop = state != Looper::State::empty;
+    overdubButton.setEnabled (hasLoop);
+    overdubButton.setColour (juce::TextButton::buttonColourId,
+                             state == Looper::State::overdubbing ? Theme::warning : Theme::warning.darker (0.75f));
+    overdubButton.setColour (juce::TextButton::textColourOffId,
+                             state == Looper::State::overdubbing ? Theme::sunken : juce::Colours::white);
+    stopLoopButton.setEnabled (hasLoop && state != Looper::State::stopped);
+    clearLoopButton.setEnabled (hasLoop);
+    undoLoopButton.setEnabled (looper.canUndo());
+}
+
+void JamPanel::refreshRecorder()
+{
+    auto& recorder = engine.getPractice().getRecorder();
+
+    if (recorder.isRecording() && recorder.wasInterrupted())
+        recorder.stop();
+
+    const bool recording = recorder.isRecording();
+    recordButton.setToggleState (recording, juce::dontSendNotification);
+    recordButton.setButtonText (recording ? "Stop recording" : "Record take");
+
+    const auto seconds = recording ? (int) recorder.getSecondsRecorded() : 0;
+    const auto time = juce::String (seconds / 60) + ":" + juce::String (seconds % 60).paddedLeft ('0', 2);
+
+    if (recordTime.getText() != time)
+        recordTime.setText (time, juce::dontSendNotification);
+
+    recordTime.setColour (juce::Label::textColourId, recording ? Theme::danger : juce::Colours::white.withAlpha (0.4f));
+}
+
+void JamPanel::toggleRecording()
+{
+    auto& recorder = engine.getPractice().getRecorder();
+
+    if (recorder.isRecording())
+    {
+        const auto take = recorder.stop();
+        loopStatus.setText ("Saved \"" + take.processed.getFileName() + "\" in Documents\\Guitar Simulator\\Recordings.",
+                            juce::dontSendNotification);
+    }
+    else
+    {
+        const auto name = "Jam " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
+        const auto error = recorder.start (PracticePanel::getRecordingsFolder(), name);
+
+        if (error.isNotEmpty())
+            dialogs::showMessage ("Could not start recording", error);
+    }
+
+    refreshRecorder();
+}
 
 void JamPanel::loadSettings()
 {
@@ -673,6 +863,9 @@ void JamPanel::refreshInfo()
 void JamPanel::timerCallback()
 {
     track.collectGarbage();
+    refreshLooper();
+    refreshRecorder();
+    repaint (loopBarArea);
 
     const auto tempo = engine.getPractice().getMetronome().getBpm();
 
@@ -744,6 +937,11 @@ void JamPanel::timerCallback()
 void JamPanel::resized()
 {
     auto content = getContentArea();
+
+    // Loop and record run along the bottom.
+    loopArea = content.removeFromBottom (100);
+    content.removeFromBottom (12);
+
     const auto sideWidth = (content.getWidth() - 2 * 16) * 26 / 100;
 
     setupArea = content.removeFromLeft (sideWidth);
@@ -822,15 +1020,83 @@ void JamPanel::resized()
         area.removeFromTop (gap);
         mixNote.setBounds (area);
     }
+
+    layoutLoopStrip();
+}
+
+void JamPanel::layoutLoopStrip()
+{
+    auto area = loopArea.reduced (12).withTrimmedTop (22);
+
+    // Record take on the right, its time under it.
+    auto record = area.removeFromRight (130);
+    recordButton.setBounds (record.removeFromTop (30));
+    recordTime.setBounds (record.removeFromTop (28));
+    area.removeFromRight (16);
+
+    auto top = area.removeFromTop (30);
+    loopBars.setBounds (top.removeFromRight (juce::jmin (170, top.getWidth() / 4)));
+    top.removeFromRight (gap);
+
+    const auto unit = (top.getWidth() - 4 * gap) / 6;
+    loopButton.setBounds (top.removeFromLeft (unit * 2));
+
+    for (auto* button : { &overdubButton, &stopLoopButton, &undoLoopButton })
+    {
+        top.removeFromLeft (gap);
+        button->setBounds (top.removeFromLeft (unit));
+    }
+
+    top.removeFromLeft (gap);
+    clearLoopButton.setBounds (top);
+
+    area.removeFromTop (6);
+    auto bottom = area.removeFromTop (24);
+    lockLoop.setBounds (bottom.removeFromRight (loopBars.getWidth() + 20).withTrimmedRight (0));
+    bottom.removeFromRight (gap);
+    loopBarArea = juce::Rectangle<int> (bottom.getX(), bottom.getCentreY() - 3, juce::jmin (120, bottom.getWidth() / 4), 6);
+    bottom.removeFromLeft (loopBarArea.getWidth() + gap);
+    loopStatus.setBounds (bottom);
 }
 
 void JamPanel::paint (juce::Graphics& g)
 {
     TonePanel::paint (g);
 
+    // How far through the loop it is.
+    {
+        auto& looper = engine.getPractice().getLooper();
+        const auto state = looper.getState();
+        g.setColour (Theme::sunken);
+        g.fillRoundedRectangle (loopBarArea.toFloat(), 3.0f);
+
+        float fraction = 0.0f;
+        auto colour = Theme::good;
+
+        if (state == Looper::State::recording)
+        {
+            fraction = (float) looper.getLength() / (float) juce::jmax (1, looper.getCapacity());
+            colour = Theme::danger;
+        }
+        else if (looper.getLength() > 0 && state != Looper::State::empty)
+        {
+            fraction = (float) looper.getPosition() / (float) looper.getLength();
+            colour = state == Looper::State::overdubbing ? Theme::warning
+                   : state == Looper::State::stopped     ? Theme::raised
+                                                         : Theme::good;
+        }
+
+        if (fraction > 0.0f)
+        {
+            g.setColour (colour);
+            g.fillRoundedRectangle (loopBarArea.toFloat().withWidth ((float) loopBarArea.getWidth() * juce::jlimit (0.0f, 1.0f, fraction)), 3.0f);
+        }
+    }
+
     for (auto [column, heading] : { std::pair { setupArea, "BAND" },
                                     std::pair { chartArea, "CHORDS" },
-                                    std::pair { mixArea, "MIX" } })
+                                    std::pair { mixArea, "MIX" },
+                                    std::pair { loopArea, "LOOP AND RECORD" } })
     {
         g.setColour (Theme::sunken.withAlpha (0.6f));
         g.fillRoundedRectangle (column.toFloat(), 6.0f);
