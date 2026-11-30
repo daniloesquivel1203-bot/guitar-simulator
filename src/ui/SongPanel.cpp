@@ -23,15 +23,44 @@ void styleCaption (juce::Label& label)
     label.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.7f));
 }
 
-juce::String trackDescription (const tab::Track& t)
+/** The sound the file asks for, e.g. "Distortion Guitar" or "Drums". */
+juce::String soundName (const tab::Track& t)
 {
     if (t.percussion)
-        return "drums";
+        return "Drums";
+
+    return juce::MidiMessage::getGMInstrumentName (juce::jlimit (0, 127, t.midiProgram));
+}
+
+/** True when the file gave the part no real name, only "Track 3" or nothing. */
+bool hasGenericName (const tab::Track& t)
+{
+    const auto name = t.name.trim();
+    return name.isEmpty()
+        || (name.startsWithIgnoreCase ("Track") && name.substring (5).trim().containsOnly ("0123456789"));
+}
+
+/** The part's name, with the sound it plays added when the name says nothing. */
+juce::String partName (const tab::Track& t, size_t index)
+{
+    const auto name = t.name.trim().isEmpty() ? "Track " + juce::String ((int) index + 1) : t.name.trim();
+    return hasGenericName (t) ? name + ": " + soundName (t) : name;
+}
+
+juce::String trackDescription (const tab::Track& t)
+{
+    juce::String d;
+
+    if (! hasGenericName (t))
+        d << soundName (t) << ", ";
+
+    if (t.percussion)
+        return d.isEmpty() ? juce::String ("drums") : d.dropLastCharacters (2);
 
     if (t.hasTab())
-        return juce::String ((int) t.tuning.size()) + " strings";
+        return d + juce::String ((int) t.tuning.size()) + " strings";
 
-    return "notes only";
+    return d + "notes only";
 }
 }
 
@@ -237,7 +266,7 @@ void SongPanel::refreshSongControls()
     for (size_t i = 0; i < session.song.tracks.size(); ++i)
     {
         const auto& t = session.song.tracks[i];
-        trackChoice.addItem (t.name + "  (" + trackDescription (t) + ")", (int) i + 1);
+        trackChoice.addItem (partName (t, i) + "  (" + trackDescription (t) + ")", (int) i + 1);
         trackChoice.setItemEnabled ((int) i + 1, t.hasTab());
     }
 
@@ -259,7 +288,7 @@ void SongPanel::rebuildTrackToggles()
     for (size_t i = 0; i < session.song.tracks.size(); ++i)
     {
         const auto& t = session.song.tracks[i];
-        auto* toggle = trackToggles.add (new juce::ToggleButton (t.name));
+        auto* toggle = trackToggles.add (new juce::ToggleButton (partName (t, i)));
         toggle->setToggleState (i >= session.trackOn.size() || session.trackOn[i], juce::dontSendNotification);
         toggle->setTooltip ("Play this part with the built-in "
                             + jam::instrumentName (tab::instrumentFor (t)).toLowerCase()
