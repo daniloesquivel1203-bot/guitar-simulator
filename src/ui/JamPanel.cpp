@@ -791,8 +791,8 @@ void JamPanel::addChord()
 //==============================================================================
 std::vector<JamPanel::ChordChart::Piece> JamPanel::ChordChart::layoutPieces() const
 {
-    const auto& progression = owner.progression;
-    const auto total = totalBeats (progression) + 4;   // with room for the add box
+    const auto& chords = owner.progression;
+    const auto total = totalBeats (chords) + 4;   // with room for the add box
     const auto rows = juce::jmax (1, (total + beatsPerRow - 1) / beatsPerRow);
     const auto bounds = getLocalBounds().toFloat();
     const auto rowHeightPx = juce::jmin (72.0f, bounds.getHeight() / (float) rows);
@@ -818,10 +818,10 @@ std::vector<JamPanel::ChordChart::Piece> JamPanel::ChordChart::layoutPieces() co
         }
     };
 
-    for (int i = 0; i < (int) progression.size(); ++i)
-        place (i, progression[(size_t) i].beats);
+    for (int i = 0; i < (int) chords.size(); ++i)
+        place (i, chords[(size_t) i].beats);
 
-    if (totalBeats (progression) + 4 <= maxProgressionBeats)
+    if (totalBeats (chords) + 4 <= maxProgressionBeats)
         place (-1, juce::jmin (4, beatsPerRow - beat % beatsPerRow));
 
     return pieces;
@@ -838,8 +838,8 @@ int JamPanel::ChordChart::slotAt (juce::Point<float> position) const
 
 void JamPanel::ChordChart::paint (juce::Graphics& g)
 {
-    const auto& progression = owner.progression;
-    const auto key = owner.key;
+    const auto& chords = owner.progression;
+    const auto chartKey = owner.key;
 
     for (const auto& piece : layoutPieces())
     {
@@ -854,7 +854,7 @@ void JamPanel::ChordChart::paint (juce::Graphics& g)
             continue;
         }
 
-        const auto& slot = progression[(size_t) piece.slot];
+        const auto& slot = chords[(size_t) piece.slot];
         const bool playing = piece.slot == playingSlot;
         // Sevenths are judged by their triad, so a blues I7 or IV7 counts as in the key.
         auto triad = slot.chord;
@@ -863,7 +863,7 @@ void JamPanel::ChordChart::paint (juce::Graphics& g)
         if (triad.quality == Quality::minor7)                                          triad.quality = Quality::minor;
         if (triad.quality == Quality::halfDiminished7)                                 triad.quality = Quality::diminished;
 
-        const bool fits = chordFitsKey (triad, key.mode);
+        const bool fits = chordFitsKey (triad, chartKey.mode);
 
         g.setColour (playing ? Theme::accent.darker (0.2f) : piece.slot == hoverSlot ? Theme::raised.brighter (0.15f) : Theme::raised);
         g.fillRoundedRectangle (box, 6.0f);
@@ -913,12 +913,12 @@ void JamPanel::ChordChart::paint (juce::Graphics& g)
         const auto big = juce::jlimit (13.0f, 22.0f, box.getHeight() * 0.36f);
         g.setColour (juce::Colours::white);
         g.setFont (juce::FontOptions (big, juce::Font::bold));
-        g.drawFittedText (chordName (slot.chord, key), text.removeFromTop (big + 4.0f).toNearestInt(),
+        g.drawFittedText (chordName (slot.chord, chartKey), text.removeFromTop (big + 4.0f).toNearestInt(),
                           juce::Justification::topLeft, 1, 0.7f);
 
         g.setColour (juce::Colours::white.withAlpha (0.55f));
         g.setFont (juce::FontOptions (12.0f));
-        g.drawFittedText (romanNumeral (slot.chord, key.mode), text.toNearestInt(), juce::Justification::topLeft, 1, 0.7f);
+        g.drawFittedText (romanNumeral (slot.chord, chartKey.mode), text.toNearestInt(), juce::Justification::topLeft, 1, 0.7f);
     }
 }
 
