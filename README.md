@@ -122,31 +122,12 @@ As on a real board, where a pedal sits changes how it sounds:
   Folders show as submenus in the preset list.
 - **Find a preset:** Ctrl+F, or More > Find a preset.
 
-## Practice tools
-
-Click **Practice** at the top to open the metronome, looper and recorder. They
-keep running when you switch to another panel, and a dot on the Practice
-button shows that something is still on.
-
-- **Metronome:** Start, set the tempo (or tap it with **Tap** four times or
-  more), and choose the beats per bar. The first beat of the bar is a higher
-  click unless you untick the accent. The click is only heard, never looped
-  or recorded.
-- **Looper:** works like a looper pedal with one main button. Press
-  **Record**, play a phrase, then press **Play** at the moment it should
-  start repeating. Press **Overdub** to add a layer on top and **Play** to
-  keep it. **Undo** takes back the last layer, **Stop** pauses, **Clear**
-  throws the loop away. Loops can be up to 90 seconds and record the sound
-  you hear, pedals and amp included.
-- **Record to WAV:** each take saves two files in
-  `Documents\Guitar Simulator\Recordings`: the sound you hear (with the loop,
-  without the click), and a `(dry)` file with the plain guitar exactly as it
-  came in, so it can be played back through a different sound later.
-
 ## Jam tracks
 
-Click **Jam** at the top for a backing band to play along with. Everything is
-made in the app, so nothing is downloaded.
+Click **Jam** at the top for a backing band to play along with, plus the
+practice tools: metronome, looper and take recorder. They all keep running
+when you switch to another panel, and a dot on the Jam button shows that
+something is still on.
 
 - **Style:** rock, hard rock, blues shuffle, jazz swing, funk, pop, country,
   reggae or ballad. The style decides the drum beat, the bass line and how
@@ -168,13 +149,23 @@ made in the app, so nothing is downloaded.
   `Documents\Guitar Simulator\SoundFonts` (the first one there is used
   automatically) or pick **Load a SoundFont file...**. Songs use the same
   sound.
-- **Loops:** the looper from the Practice panel sits under the chord chart.
+- **Metronome:** in the Mix column. Tick **Metronome** to start the click,
+  with or without the band, and set its level, the beats per bar and
+  whether beat 1 is accented. The tempo (or **Tap** four times or more) is
+  shared with the band. The click is only heard, never looped or recorded.
+- **Loops:** the looper sits under the chord chart and works like a looper
+  pedal; loops can be up to 90 seconds. **Loops** in the Mix sets how loud
+  they play back.
   Each layer gets its own lane there; press a lane's **x** to drop a layer
   you don't like and **Overdub** to add another. While the band plays, **Record loop** starts on
   the next bar and stops by itself after the whole progression (or 1, 2, 4
   or 8 bars), so the loop stays in time with the band. Untick **Lock to
   bars** to start and stop it yourself. Loops hold only your guitar.
-  **Record take**, under the mix, records everything you hear.
+  **Record take**, under the mix, saves two files in
+  `Documents\Guitar Simulator\Recordings` (**Open folder** opens it): the
+  sound you hear, band and loop included but not the click, and a `(dry)`
+  file with the plain guitar so it can be played through a different sound
+  later.
 - The tempo is the metronome's, so the click, the band and synced delays
   always agree. The band is heard and goes into recorded takes, but not into
   the looper. It keeps playing in other panels; a dot on the Jam button

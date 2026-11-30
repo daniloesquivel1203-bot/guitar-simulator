@@ -71,7 +71,6 @@ private:
     SlotButton slotAButton { "A" }, slotBButton { "B" };
     void showSlotMenu (juce::Component& target);
     juce::TextButton tunerButton { "Tuner" };
-    juce::TextButton practiceButton { "Practice" };
     juce::TextButton jamButton { "Jam" };
     juce::TextButton settingsButton { "Audio settings" };
 
@@ -90,7 +89,6 @@ private:
     void selectBlock (int index);
     void selectAmp();
     void showTuner();
-    void showPractice();
     void showJam();
     void showAddMenu (juce::Rectangle<int> screenArea);
     void addFromTray (const juce::String& description, Pedalboard::Side, int index);
@@ -121,7 +119,6 @@ private:
     Parameter* selectedBlock = nullptr;
     Parameter* panelBlock = nullptr;
     bool showingTuner = false;
-    bool showingPractice = false;
     bool showingJam = false;
     bool widePanel = false;   // a Custom or Patch pedal's editor, which needs the amp's space too
     std::unique_ptr<TonePanel> detailPanel;
