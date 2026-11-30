@@ -86,6 +86,7 @@ target_sources(GuitarSimulator
         src/engine/Cabinet.cpp
         src/engine/CustomPedalLibrary.cpp
         src/engine/JamArranger.cpp
+        src/engine/JamSetup.cpp
         src/engine/JamSoundFont.cpp
         src/engine/JamSynths.cpp
         src/engine/JamTheory.cpp
@@ -175,7 +176,8 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             src/engine/Cabinet.cpp
             src/engine/CustomPedalLibrary.cpp
             src/engine/JamArranger.cpp
-            src/engine/JamSoundFont.cpp
+            src/engine/JamSetup.cpp
+        src/engine/JamSoundFont.cpp
             src/engine/JamSynths.cpp
             src/engine/JamTheory.cpp
             src/engine/JamTrack.cpp

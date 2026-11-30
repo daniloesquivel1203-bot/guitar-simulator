@@ -75,6 +75,10 @@ struct Arrangement
     /** Jam tracks loop forever. A song with `loops` off plays once and stops. */
     bool loops = true;
 
+    /** Any number the caller likes, reported by JamTrack::getPlayingTag() while
+        this arrangement plays. The Jam panel uses it for the section playing. */
+    int tag = 0;
+
     /** Tempo changes as {beat, bpm}, sorted by beat. When empty, the band
         follows the metronome's tempo. */
     struct TempoChange { double beat; double bpm; };
@@ -83,4 +87,8 @@ struct Arrangement
 
 /** Builds the loop. The same inputs and seed always give the same notes. */
 Arrangement arrange (const Progression&, Key, Style, std::uint32_t seed = 1);
+
+/** A one-bar ending that plays once: the band hits `chord` together on the
+    first beat with a crash, lets it ring and stops. */
+Arrangement arrangeEnding (Key, Style, Chord chord = { 0, Quality::major });
 }

@@ -4,3 +4,6 @@ out/
 .vscode/
 CMakeSettings.json
 CMakeUserPresets.json
+
+# Demo renders from the [demo] test
+/*.wav

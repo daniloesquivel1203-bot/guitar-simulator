@@ -6,6 +6,34 @@
 #include <atomic>
 #include <memory>
 
+namespace jam
+{
+/** A recording of the player's own (a drum loop, say) that plays along with
+    the band. It is stretched to `bars` bars at the band's tempo, so it always
+    lines up: at its natural tempo it plays as recorded, and at another tempo
+    it plays faster or slower, like a tape. */
+struct BackingLoop
+{
+    juce::AudioBuffer<float> audio;
+    double sampleRate = 48000.0;
+    int bars = 1;
+    juce::File file;
+
+    double getSeconds() const noexcept   { return audio.getNumSamples() / sampleRate; }
+
+    /** The tempo at which `bars` bars of 4 beats last exactly as long as the recording. */
+    double naturalBpm() const noexcept   { return bars * 4.0 * 60.0 / juce::jmax (0.001, getSeconds()); }
+
+    /** The number of bars that makes the recording closest to `bpm`. */
+    static int barsNear (double seconds, double bpm) noexcept;
+
+    /** Reads a WAV, AIFF or FLAC file. Returns null and fills `error` if it can't. */
+    static std::unique_ptr<BackingLoop> load (const juce::File&, juce::String& error);
+
+    static constexpr double maxSeconds = 300.0;
+};
+}
+
 /** Plays a backing band along with the guitar: drums, bass, rhythm guitar,
     piano and organ, following a chord progression in a key and a style.
 
@@ -29,6 +57,19 @@ public:
     /** Swaps in a new loop. If the band is playing, it carries on at the same
         place, so changing the key or a chord takes effect straight away. */
     void setArrangement (jam::Arrangement);
+
+    /** Lines up the next arrangement: it takes over at the end of the current
+        loop, or at the next bar line with `atNextBar`. Replaces anything
+        already lined up. Used to move between song sections and to end. */
+    void queueArrangement (jam::Arrangement, bool atNextBar);
+
+    /** Forgets a lined-up arrangement that hasn't started yet. */
+    void cancelQueued();
+
+    bool hasQueued() const noexcept   { return queued.load() != nullptr; }
+
+    /** The `tag` of the arrangement playing now. */
+    int getPlayingTag() const noexcept   { return playingTag.load(); }
 
     /** Starts at `fromBeat` (the top of the loop by default), after a bar of
         count-in clicks if asked. Notes that began before `fromBeat` are not
@@ -63,6 +104,16 @@ public:
         Takes effect at the next audio block, even while playing. */
     void setSoundFont (std::unique_ptr<jam::SoundFont>);
 
+    /** Plays a recording of the player's own along with the band, or none when
+        null. Takes effect at the next audio block. */
+    void setBackingLoop (std::unique_ptr<jam::BackingLoop>);
+    const jam::BackingLoop* getBackingLoop() const noexcept   { return backingLoopInfo.get(); }
+
+    void setBackingLoopDb (float db) noexcept   { backingLoopDb.store (juce::jlimit (minLevelDb, maxLevelDb, db)); }
+    float getBackingLoopDb() const noexcept     { return backingLoopDb.load(); }
+    void setBackingLoopOn (bool on) noexcept    { backingLoopOn.store (on); }
+    bool isBackingLoopOn() const noexcept       { return backingLoopOn.load(); }
+
     /** The SoundFont last handed over, or a null file for the built-in sounds. */
     juce::File getSoundFontFile() const   { return soundFontFile; }
 
@@ -94,9 +145,16 @@ private:
     void stopAllVoices() noexcept;
     void seekTo (double beat) noexcept;
     void swapSoundFont() noexcept;
+    void swapBackingLoop() noexcept;
+    void renderBackingLoop (float* left, float* right, int numSamples, int firstSample, double samplesPerBeat) noexcept;
     double tempoAt (double beat, double fallback) const noexcept;
 
+    bool takeQueued() noexcept;
+
     std::atomic<jam::Arrangement*> pending { nullptr };
+    std::atomic<jam::Arrangement*> queued { nullptr };
+    std::atomic<bool> queuedAtBar { false };
+    std::atomic<int> playingTag { 0 };
     std::atomic<jam::Arrangement*> retired { nullptr };
     std::unique_ptr<jam::Arrangement> current;
 
@@ -137,6 +195,16 @@ private:
     juce::File soundFontFile;
     std::array<float, chunk> fontLeft {}, fontRight {};
     juce::Reverb room;
+
+    std::atomic<jam::BackingLoop*> pendingLoop { nullptr };
+    std::atomic<jam::BackingLoop*> retiredLoop { nullptr };
+    std::atomic<bool> loopRequested { false };
+    std::unique_ptr<jam::BackingLoop> currentLoop;
+    std::shared_ptr<const jam::BackingLoop> backingLoopInfo;   // message thread only
+    std::atomic<float> backingLoopDb { -6.0f };
+    std::atomic<bool> backingLoopOn { true };
+    float backingLoopGain = 0.0f;
+    double loopBeat = 0.0;   // beats into the backing loop
 
     std::array<std::array<float, chunk>, jam::numInstruments> parts {};
     std::array<float, chunk> drumRight {}, sendLeft {}, sendRight {};

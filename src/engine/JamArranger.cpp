@@ -843,4 +843,44 @@ Arrangement arrange (const Progression& progression, Key key, Style style, std::
 {
     return Builder (progression, key, style, seed).build();
 }
+
+Arrangement arrangeEnding (Key key, Style style, Chord chord)
+{
+    const auto& patterns = patternsFor (style);
+    const auto notes = notesFor (chord, key, style);
+
+    Arrangement result;
+    result.lengthBeats = 4.0;
+    result.loops = false;
+    result.guitarDrive = patterns.guitarDrive;
+    result.uprightBass = patterns.uprightBass;
+    result.percussiveOrgan = patterns.percussiveOrgan;
+    result.programs = soundFontPrograms (style);
+
+    const auto add = [&result] (Instrument instrument, std::uint8_t kind, float velocity, float lengthBeats,
+                                const std::vector<int>& pitches)
+    {
+        NoteEvent e;
+        e.beat = 0.0;
+        e.instrument = instrument;
+        e.kind = kind;
+        e.velocity = velocity;
+        e.lengthBeats = lengthBeats;
+
+        for (auto pitch : pitches)
+            if (e.numNotes < NoteEvent::maxNotes && pitch >= 0 && pitch < 128)
+                e.notes[(size_t) e.numNotes++] = (std::int8_t) pitch;
+
+        result.events.push_back (e);
+    };
+
+    add (Instrument::drums, (std::uint8_t) Drum::kick, 1.0f, 0.5f, {});
+    add (Instrument::drums, (std::uint8_t) Drum::crash, 1.0f, 3.5f, {});
+    add (Instrument::bass, 0, 0.9f, 3.5f, { bassRoot (notes) });
+    add (Instrument::guitar, (std::uint8_t) Articulation::ring, 0.85f, 3.5f,
+         guitarVoicing (notes, style == Style::jazz ? GuitarVoicing::shell : GuitarVoicing::full));
+    add (Instrument::keys, 0, 0.7f, 3.5f, keysVoicing (notes, style));
+    add (Instrument::organ, 0, 0.6f, 3.5f, organVoicing (notes));
+    return result;
+}
 }

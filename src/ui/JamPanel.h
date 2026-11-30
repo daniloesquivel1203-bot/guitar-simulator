@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../engine/AudioEngine.h"
+#include "../engine/JamSetup.h"
 #include "LooperLayersView.h"
 #include "TonePanels.h"
 
@@ -99,9 +100,48 @@ private:
     void showChordMenu (int slot, juce::Rectangle<int> screenArea);
     void addChord();
 
+    // Song sections (verse, chorus...), each with its own chords. The chart
+    // shows and edits one of them; `progression` is that one's chords.
+    struct Section
+    {
+        juce::String name;
+        jam::Progression slots;
+    };
+
+    static constexpr int maxSections = 6;
+    static constexpr int endingTag = -1;
+
+    // Saved jams
+    jam::JamSetup captureSetup() const;
+    void applySetup (const jam::JamSetup&);
+    void refreshJamsBox();
+    void chooseJam();
+    void saveJam (const juce::String& name);
+    void saveJamAs();
+
+    juce::ComboBox jamsBox;
+    juce::TextButton saveJamButton { "Save" };
+    juce::String currentJam;
+
+    void refreshSectionTabs();
+    void showSection (int index);
+    void pickSection (int index);
+    void showSectionMenu (int index);
+    void addSection();
+    void endSong();
+    jam::Arrangement arrangementFor (int section) const;
+    int getPlayingSection() const;
+
     jam::Key key;
     jam::Style style = jam::Style::rock;
     jam::Progression progression;
+    std::vector<Section> sections;
+    int shownSection = 0;
+    int queuedSection = -1;     // the section lined up to play next, or -1
+    int followedTag = 0;        // the playing section the chart last followed
+    juce::OwnedArray<juce::TextButton> sectionTabs;
+    juce::TextButton addSectionButton { "+" };
+    juce::TextButton endButton { "End" };
 
     AudioEngine& engine;
     JamTrack& track;
@@ -133,6 +173,19 @@ private:
     juce::Slider master;
     juce::Label loopLevelLabel { {}, "Loops" };
     juce::Slider loopLevel;
+
+    // The player's own backing loop (a WAV), part of the band
+    juce::ToggleButton backingLoopButton { "My loop" };
+    juce::Slider backingLoopLevel;
+    juce::TextButton backingLoopFile { "Add a WAV loop..." };
+    juce::ComboBox backingLoopBars;
+    juce::TextButton removeBackingLoop { "x" };
+    void chooseBackingLoop();
+    /** Loads `file` as the backing loop with `bars` bars (0: as near the
+        tempo as can be), and sets the tempo to fit it if `fitTempo`. */
+    bool useBackingLoop (const juce::File& file, int bars, bool fitTempo, bool quiet = false);
+    void clearBackingLoop();
+    void refreshBackingLoop();
 
     // Metronome, in its own box under the band setup
     juce::ToggleButton clickButton { "On" };
