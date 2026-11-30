@@ -149,7 +149,7 @@ something is still on.
   `Documents\Guitar Simulator\SoundFonts` (the first one there is used
   automatically) or pick **Load a SoundFont file...**. Songs use the same
   sound.
-- **Metronome:** in the Mix column. Tick **Metronome** to start the click,
+- **Metronome:** in its own box under Band. Tick **On** to start the click,
   with or without the band, and set its level, the beats per bar and
   whether beat 1 is accented. The tempo (or **Tap** four times or more) is
   shared with the band. The click is only heard, never looped or recorded.
@@ -157,9 +157,11 @@ something is still on.
   pedal; loops can be up to 90 seconds. **Loops** in the Mix sets how loud
   they play back.
   Each layer gets its own lane there; press a lane's **x** to drop a layer
-  you don't like and **Overdub** to add another. While the band plays, **Record loop** starts on
-  the next bar and stops by itself after the whole progression (or 1, 2, 4
-  or 8 bars), so the loop stays in time with the band. Untick **Lock to
+  you don't like and **Overdub** to add another. With **Lock to bars**
+  ticked, **Record loop** starts on the next bar (and if the band isn't
+  playing, starts the band and records from its first bar, after the
+  count-in) and stops by itself after the whole progression (or 1, 2, 4 or
+  8 bars), so the loop stays in time with the band. Untick **Lock to
   bars** to start and stop it yourself. Loops hold only your guitar.
   **Record take**, under the mix, saves two files in
   `Documents\Guitar Simulator\Recordings` (**Open folder** opens it): the

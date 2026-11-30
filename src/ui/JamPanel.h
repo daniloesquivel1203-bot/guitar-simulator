@@ -107,7 +107,7 @@ private:
     JamTrack& track;
     TapTempo tapTempo;
 
-    juce::Rectangle<int> setupArea, chartArea, mixArea, loopArea, loopBarArea, recordArea;
+    juce::Rectangle<int> setupArea, metronomeArea, chartArea, mixArea, loopArea, loopBarArea, recordArea;
 
     // Setup
     juce::TextButton playButton { "Play" };
@@ -134,8 +134,8 @@ private:
     juce::Label loopLevelLabel { {}, "Loops" };
     juce::Slider loopLevel;
 
-    // Metronome
-    juce::ToggleButton clickButton { "Metronome" };
+    // Metronome, in its own box under the band setup
+    juce::ToggleButton clickButton { "On" };
     juce::Slider clickVolume;
     juce::ComboBox beatsPerBar;
     juce::ToggleButton accent { "Accent 1" };
