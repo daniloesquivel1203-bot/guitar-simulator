@@ -179,6 +179,16 @@ public:
         return slotIds[(size_t) laneSlots[(size_t) lane].load (std::memory_order_relaxed)].load (std::memory_order_relaxed);
     }
 
+    /** Each layer's own level and mute, by layer id. They are reset to 0 dB and
+        unmuted when a layer is recorded. Safe from the message thread. */
+    void setLayerGainDb (int layerId, float db) noexcept;
+    float getLayerGainDb (int layerId) const noexcept;
+    void setLayerMuted (int layerId, bool muted) noexcept;
+    bool isLayerMuted (int layerId) const noexcept;
+
+    static constexpr float minLayerDb = -30.0f;
+    static constexpr float maxLayerDb = 6.0f;
+
     /** Records `inLeft`/`inRight` as the loop requires and adds the loop's
         playback to `outLeft`/`outRight`. All four may alias each other. */
     void process (const float* inLeft, const float* inRight, float* outLeft, float* outRight, int numSamples) noexcept;
@@ -201,6 +211,7 @@ private:
         float* right = nullptr;
         SlotUse use = SlotUse::free;
         float gain = 1.0f;
+        float userGain = 1.0f;   // the layer's own level, smoothed towards its setting
         int dirty = 0;     // how many samples have been written
         int cleared = 0;   // how many of those have been zeroed again
     };
@@ -256,6 +267,11 @@ private:
     int foldSource = -1;
     int foldTarget = -1;
     int foldDone = 0;
+    float foldRatio = 1.0f;     // keeps the folded layer at its own level inside the other
+    int findSlotForLayer (int layerId) const noexcept;
+    float getUserGainTarget (int slotIndex) const noexcept;
+    std::array<std::atomic<float>, numSlots> layerGainDb {};
+    std::array<std::atomic<bool>, numSlots> layerMuted {};
 
     std::array<std::array<std::atomic<float>, layerBins>, numSlots> layerPeaks {};
     std::array<std::atomic<int>, numSlots> slotIds {};

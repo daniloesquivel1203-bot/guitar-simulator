@@ -247,8 +247,8 @@ void Looper::doBackgroundWork() noexcept
 
         for (int k = foldDone; k < foldDone + todo; ++k)
         {
-            target.left[k] += source.left[k];
-            target.right[k] += source.right[k];
+            target.left[k] += source.left[k] * foldRatio;
+            target.right[k] += source.right[k] * foldRatio;
             source.left[k] = source.right[k] = 0.0f;
         }
 
@@ -434,7 +434,10 @@ int Looper::claimSlot() noexcept
     auto& slot = slots[(size_t) index];
     slot.use = SlotUse::layer;
     slot.gain = 1.0f;
+    slot.userGain = 1.0f;
     slot.dirty = slot.cleared = 0;
+    layerGainDb[(size_t) index].store (0.0f);
+    layerMuted[(size_t) index].store (false);
     slotIds[(size_t) index].store (nextLayerId++, std::memory_order_relaxed);
 
     for (auto& peak : layerPeaks[(size_t) index])
@@ -523,6 +526,11 @@ void Looper::beginOverdub() noexcept
         foldSource = laneSlots[1].load (std::memory_order_relaxed);
         foldDone = 0;
         slots[(size_t) foldSource].use = SlotUse::folding;
+
+        // The folded layer joins the first lane at its own level, as heard.
+        const auto sourceGain = getUserGainTarget (foldSource);
+        const auto targetGain = getUserGainTarget (foldTarget);
+        foldRatio = targetGain > 0.0001f ? sourceGain / targetGain : sourceGain;
 
         for (int bin = 0; bin < layerBins; ++bin)
         {
@@ -654,6 +662,46 @@ void Looper::finishOverdub() noexcept
     liveSlot = -1;
 }
 
+int Looper::findSlotForLayer (int layerId) const noexcept
+{
+    if (layerId != 0)
+        for (int i = 0; i < numSlots; ++i)
+            if (slotIds[(size_t) i].load (std::memory_order_relaxed) == layerId)
+                return i;
+
+    return -1;
+}
+
+float Looper::getUserGainTarget (int slotIndex) const noexcept
+{
+    return layerMuted[(size_t) slotIndex].load() ? 0.0f
+                                                 : juce::Decibels::decibelsToGain (layerGainDb[(size_t) slotIndex].load());
+}
+
+void Looper::setLayerGainDb (int layerId, float db) noexcept
+{
+    if (const auto slot = findSlotForLayer (layerId); slot >= 0)
+        layerGainDb[(size_t) slot].store (juce::jlimit (minLayerDb, maxLayerDb, db));
+}
+
+float Looper::getLayerGainDb (int layerId) const noexcept
+{
+    const auto slot = findSlotForLayer (layerId);
+    return slot >= 0 ? layerGainDb[(size_t) slot].load() : 0.0f;
+}
+
+void Looper::setLayerMuted (int layerId, bool muted) noexcept
+{
+    if (const auto slot = findSlotForLayer (layerId); slot >= 0)
+        layerMuted[(size_t) slot].store (muted);
+}
+
+bool Looper::isLayerMuted (int layerId) const noexcept
+{
+    const auto slot = findSlotForLayer (layerId);
+    return slot >= 0 && layerMuted[(size_t) slot].load();
+}
+
 void Looper::process (const float* inLeft, const float* inRight, float* outLeft, float* outRight, int numSamples) noexcept
 {
     runCommands();
@@ -669,10 +717,22 @@ void Looper::process (const float* inLeft, const float* inRight, float* outLeft,
     std::array<Slot*, numSlots> sounding {};
     int numSounding = 0;
 
+    // Each layer's own level glides to its setting over the block, so changes don't click.
+    std::array<float, numSlots> userStep {};
+
     if (playsBack)
-        for (auto& slot : slots)
+        for (int index = 0; index < numSlots; ++index)
+        {
+            auto& slot = slots[(size_t) index];
+
             if (slot.use == SlotUse::layer || slot.use == SlotUse::fading || slot.use == SlotUse::folding)
+            {
+                // A layer moving into another plays at the level it is moving in with.
+                const auto target = slot.use == SlotUse::folding ? slot.userGain : getUserGainTarget (index);
+                userStep[(size_t) numSounding] = (target - slot.userGain) / (float) juce::jmax (1, numSamples);
                 sounding[(size_t) numSounding++] = &slot;
+            }
+        }
 
     auto* live = liveSlot >= 0 ? &slots[(size_t) liveSlot] : nullptr;
 
@@ -702,8 +762,9 @@ void Looper::process (const float* inLeft, const float* inRight, float* outLeft,
                 if (slot.use == SlotUse::fading)
                     slot.gain = juce::jmax (0.0f, slot.gain - fadeStep);
 
-                playL += slot.left[pos] * slot.gain;
-                playR += slot.right[pos] * slot.gain;
+                slot.userGain += userStep[(size_t) s];
+                playL += slot.left[pos] * slot.gain * slot.userGain;
+                playR += slot.right[pos] * slot.gain * slot.userGain;
             }
 
             if (current == State::overdubbing)

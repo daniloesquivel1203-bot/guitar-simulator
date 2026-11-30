@@ -754,3 +754,70 @@ TEST_CASE ("practice tools keep the output inside full scale and go silent when 
     REQUIRE (juce::exactlyEqual (test::peak (left), 0.0f));
     REQUIRE (juce::exactlyEqual (test::peak (right), 0.0f));
 }
+
+TEST_CASE ("each layer can be muted and given its own level")
+{
+    Looper looper;
+    recordLayers (looper, { 0.1f, 0.05f });   // layers of 0.25, 0.1 and 0.05
+    REQUIRE_THAT (loopPeak (looper), WithinAbs (0.40, 1.0e-5));
+
+    SECTION ("a muted layer is silent and comes back when unmuted")
+    {
+        const auto id = looper.getLayerId (1);
+        looper.setLayerMuted (id, true);
+        REQUIRE (looper.isLayerMuted (id));
+        REQUIRE_THAT (loopPeak (looper), WithinAbs (0.30, 1.0e-5));
+
+        looper.setLayerMuted (id, false);
+        REQUIRE_THAT (loopPeak (looper), WithinAbs (0.40, 1.0e-5));
+    }
+
+    SECTION ("a layer's level scales only that layer")
+    {
+        const auto id = looper.getLayerId (0);
+        looper.setLayerGainDb (id, -6.0f);
+        REQUIRE (juce::exactlyEqual (looper.getLayerGainDb (id), -6.0f));
+        const auto expected = 0.25 * juce::Decibels::decibelsToGain (-6.0) + 0.15;
+        REQUIRE_THAT (loopPeak (looper), WithinAbs (expected, 1.0e-4));
+    }
+
+    SECTION ("changing it glides instead of clicking")
+    {
+        looper.setLayerMuted (looper.getLayerId (0), true);
+        const auto played = runLooper (looper, constant (0.0f, 2400));
+
+        for (size_t i = 1; i < played.size(); ++i)
+            REQUIRE (std::abs (played[i] - played[i - 1]) < 0.01f);
+    }
+
+    SECTION ("a new layer starts at 0 dB and unmuted")
+    {
+        looper.setLayerMuted (looper.getLayerId (2), true);
+        looper.pressUndo();
+        runLooper (looper, constant (0.0f, 640));
+        looper.pressOverdub();
+        runLooper (looper, constant (0.1f, 24000));
+        looper.pressOverdub();
+        runLooper (looper, constant (0.0f, 640));
+        const auto id = looper.getLayerId (2);
+        REQUIRE_FALSE (looper.isLayerMuted (id));
+        REQUIRE (juce::exactlyEqual (looper.getLayerGainDb (id), 0.0f));
+    }
+}
+
+TEST_CASE ("a muted layer stays silent when it is folded into the first lane")
+{
+    Looper looper;
+    recordLayers (looper, { 0.1f, 0.01f, 0.01f, 0.01f, 0.01f, 0.01f, 0.01f });
+    REQUIRE (looper.getNumLayerLanes() == Looper::maxLayerLanes);
+    looper.setLayerMuted (looper.getLayerId (1), true);
+    REQUIRE_THAT (loopPeak (looper), WithinAbs (0.31, 1.0e-4));
+
+    // One more overdub folds lane 1 (the muted 0.1) into lane 0.
+    looper.pressOverdub();
+    runLooper (looper, constant (0.01f, 24000));
+    looper.pressMain();
+    runLooper (looper, constant (0.0f, 24000));   // let the fold finish
+    REQUIRE (looper.getNumFoldedLayers() == 1);
+    REQUIRE_THAT (loopPeak (looper), WithinAbs (0.32, 1.0e-4));
+}
