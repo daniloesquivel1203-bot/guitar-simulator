@@ -1047,3 +1047,45 @@ TEST_CASE ("a file that isn't audio is not taken as a backing loop")
     CHECK (error.isNotEmpty());
     file.deleteFile();
 }
+
+//==============================================================================
+TEST_CASE ("held chords join up instead of stopping short")
+{
+    // C for two bars, then F for two: the organ holds each chord across its bars.
+    const Progression slots { { { 0, Quality::major }, 8 }, { { 5, Quality::major }, 8 } };
+
+    for (auto style : { Style::rock, Style::pop, Style::ballad })
+    {
+        const auto a = arrange (slots, { 0, Mode::major }, style);
+        INFO (getStyleInfo (style).name);
+
+        std::vector<const NoteEvent*> organ, keys, bass;
+
+        for (const auto& e : a.events)
+        {
+            if (e.instrument == Instrument::organ)  organ.push_back (&e);
+            if (e.instrument == Instrument::keys)   keys.push_back (&e);
+            if (e.instrument == Instrument::bass)   bass.push_back (&e);
+        }
+
+        // One held organ chord per chord, not one per bar.
+        REQUIRE (organ.size() == 2);
+        CHECK (organ[0]->lengthBeats >= 8.0f);
+        CHECK (organ[1]->beat >= 7.9);
+
+        // Held piano chords last until the next one starts (the pedal down).
+        for (size_t i = 0; i + 1 < keys.size(); ++i)
+            if (keys[i + 1]->beat - keys[i]->beat >= 1.0)
+                CHECK (keys[i]->beat + keys[i]->lengthBeats >= keys[i + 1]->beat);
+
+        // The ballad's held bass notes (no rests in its line) leave next to no gap.
+        for (size_t i = 0; style == Style::ballad && i + 1 < bass.size(); ++i)
+        {
+            const auto gap = bass[i + 1]->beat - (bass[i]->beat + bass[i]->lengthBeats);
+            const auto span = bass[i + 1]->beat - bass[i]->beat;
+
+            if (span >= 0.5)
+                CHECK (gap < 0.05 * span + 0.02);
+        }
+    }
+}

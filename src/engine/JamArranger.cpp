@@ -428,6 +428,13 @@ private:
         return beat;
     }
 
+    // How long notes last against the time to the next one. Above 1, a note
+    // overlaps the next a little, so the sound joins up instead of leaving a gap.
+    static constexpr float legatoBass = 0.98f;
+    static constexpr float letRing = 1.04f;       // strummed chords ring into the next strum
+    static constexpr float sustainPedal = 1.06f;  // held piano chords
+    static constexpr float legatoPad = 1.03f;     // organ
+
     float jitter (float amount)
     {
         return (random.nextFloat() * 2.0f - 1.0f) * amount;
@@ -546,7 +553,7 @@ private:
         each note with its symbol, start step and end step. A chord change in
         the middle of a held note plays the note again on the new chord. */
     template <typename Play>
-    void walkPattern (const char* pattern, Play&& play)
+    void walkPattern (const char* pattern, Play&& play, bool tieAcrossRepeats = false)
     {
         if (pattern == nullptr)
             return;
@@ -581,6 +588,13 @@ private:
                     current = again;
                     start = step;
                 }
+            }
+            else if (tieAcrossRepeats && current == c && ! chordChanged && step % length == 0
+                     && pattern[(step - 1) % length] == '-')
+            {
+                // A held chord that starts the pattern again on the same chord
+                // carries on, as a player holding a pad would, instead of
+                // being struck again every bar.
             }
             else
             {
@@ -623,7 +637,7 @@ private:
             }
 
             add (Instrument::bass, start, end, velocityFor (c, 0.5f, 0.7f, 0.85f),
-                 { clampToRange (note, 28, 52) }, 0, false, 0.9f);
+                 { clampToRange (note, 28, 52) }, 0, false, end - start >= 2 ? legatoBass : 0.85f);
         });
     }
 
@@ -663,7 +677,7 @@ private:
             }
 
             note = clampToRange (note, 28, 50);
-            add (Instrument::bass, step, step + stepsPerBeat, beat % 2 == 0 ? 0.8f : 0.7f, { note }, 0, false, 0.92f);
+            add (Instrument::bass, step, step + stepsPerBeat, beat % 2 == 0 ? 0.8f : 0.7f, { note }, 0, false, legatoBass);
             previous = note;
         }
     }
@@ -682,7 +696,7 @@ private:
             std::vector<int> notes = voicing;
             auto articulation = Articulation::ring;
             bool strumUp = false;
-            float gate = 0.95f;
+            float gate = letRing;
 
             switch (c)
             {
@@ -738,15 +752,18 @@ private:
 
             if (c >= '1' && c <= '4')
             {
-                add (Instrument::keys, start, end, 0.6f, { right[(size_t) juce::jmin ((int) right.size() - 1, c - '1')] });
+                add (Instrument::keys, start, end, 0.6f, { right[(size_t) juce::jmin ((int) right.size() - 1, c - '1')] },
+                     0, false, sustainPedal);
                 return;
             }
 
             if (c == 'C' || c == 'c')
                 right.insert (right.begin(), above (chord.rootPc, 36));
 
-            add (Instrument::keys, start, end, upper ? 0.75f : 0.5f, right);
-        });
+            // Held chords are played legato, as with the sustain pedal; short stabs stay short.
+            add (Instrument::keys, start, end, upper ? 0.75f : 0.5f, right, 0, false,
+                 end - start >= 4 ? sustainPedal : 0.9f);
+        }, true);
     }
 
     void buildJazzComping()
@@ -782,8 +799,8 @@ private:
         {
             const auto upper = juce::CharacterFunctions::isUpperCase ((juce::juce_wchar) c);
             add (instrument, start, end, upper ? 0.7f : 0.5f, organVoicing (chordAtStep (start)), 0, false,
-                 end - start <= 1 ? 0.6f : 0.98f);
-        });
+                 end - start <= 1 ? 0.6f : legatoPad);
+        }, true);
     }
 
     const Progression& progression;
