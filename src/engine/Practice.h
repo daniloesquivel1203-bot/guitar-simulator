@@ -1,5 +1,7 @@
 #pragma once
 
+#include "JamTrack.h"
+
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <array>
@@ -36,6 +38,9 @@ public:
     float getVolumeDb() const noexcept      { return volumeDb.load(); }
     bool getAccentFirstBeat() const noexcept   { return accent.load(); }
 
+    /** If running, starts again from the first beat of the bar at the next block. */
+    void restartBar() noexcept              { restartRequested.store (true); }
+
     /** The beat being played, from 0, or -1 when stopped. */
     int getCurrentBeat() const noexcept     { return currentBeat.load(); }
 
@@ -51,6 +56,7 @@ private:
     std::atomic<float> volumeDb { -12.0f };
     std::atomic<bool> accent { true };
     std::atomic<int> currentBeat { -1 };
+    std::atomic<bool> restartRequested { false };
 
     double sampleRate = 48000.0;
     bool wasRunning = false;
@@ -108,7 +114,8 @@ public:
         Does nothing while the loop is already playing. */
     void pressMain()   { post (Command::main); }
 
-    /** Starts or ends an overdub. While the first pass is recording, this closes
+    /** Starts an overdub. During an overdub, it keeps that layer and starts the
+        next one (the main button or Stop ends it). While the first pass is recording, this closes
         the loop and goes straight into an overdub; after a stop, it plays from
         the start and overdubs. Does nothing until there is a loop. */
     void pressOverdub()  { post (Command::overdub); }
@@ -120,6 +127,13 @@ public:
     /** Removes one layer, by its id from getLayerId(). The others keep playing.
         The last remaining layer stays; Clear is what removes that. */
     void removeLayer (int layerId)  { post (Command::removeLayer, layerId); }
+
+    /** Audio thread only: the main button, pressed at the start of the next
+        process() call. Used to start and close loops exactly on a bar line. */
+    void pressMainFromAudioThread() noexcept      { audioCommand = true; audioCommandIsOverdub = false; }
+
+    /** Audio thread only: the Overdub button, the same way. */
+    void pressOverdubFromAudioThread() noexcept   { audioCommand = true; audioCommandIsOverdub = true; }
 
     void setLevelDb (float db) noexcept   { levelDb.store (juce::jlimit (minLevelDb, maxLevelDb, db)); }
     float getLevelDb() const noexcept     { return levelDb.load(); }
@@ -166,6 +180,16 @@ public:
         return slotIds[(size_t) laneSlots[(size_t) lane].load (std::memory_order_relaxed)].load (std::memory_order_relaxed);
     }
 
+    /** Each layer's own level and mute, by layer id. They are reset to 0 dB and
+        unmuted when a layer is recorded. Safe from the message thread. */
+    void setLayerGainDb (int layerId, float db) noexcept;
+    float getLayerGainDb (int layerId) const noexcept;
+    void setLayerMuted (int layerId, bool muted) noexcept;
+    bool isLayerMuted (int layerId) const noexcept;
+
+    static constexpr float minLayerDb = -30.0f;
+    static constexpr float maxLayerDb = 6.0f;
+
     /** Records `inLeft`/`inRight` as the loop requires and adds the loop's
         playback to `outLeft`/`outRight`. All four may alias each other. */
     void process (const float* inLeft, const float* inRight, float* outLeft, float* outRight, int numSamples) noexcept;
@@ -188,6 +212,7 @@ private:
         float* right = nullptr;
         SlotUse use = SlotUse::free;
         float gain = 1.0f;
+        float userGain = 1.0f;   // the layer's own level, smoothed towards its setting
         int dirty = 0;     // how many samples have been written
         int cleared = 0;   // how many of those have been zeroed again
     };
@@ -218,6 +243,8 @@ private:
     juce::AbstractFifo commandFifo { 64 };
     std::array<Message, 64> commands {};
     std::optional<Message> heldCommand;
+    bool audioCommand = false;
+    bool audioCommandIsOverdub = false;
 
     std::atomic<State> state { State::empty };
     std::atomic<float> levelDb { 0.0f };
@@ -241,6 +268,11 @@ private:
     int foldSource = -1;
     int foldTarget = -1;
     int foldDone = 0;
+    float foldRatio = 1.0f;     // keeps the folded layer at its own level inside the other
+    int findSlotForLayer (int layerId) const noexcept;
+    float getUserGainTarget (int slotIndex) const noexcept;
+    std::array<std::atomic<float>, numSlots> layerGainDb {};
+    std::array<std::atomic<bool>, numSlots> layerMuted {};
 
     std::array<std::array<std::atomic<float>, layerBins>, numSlots> layerPeaks {};
     std::array<std::atomic<int>, numSlots> slotIds {};
@@ -305,10 +337,10 @@ private:
     std::vector<float> silence = std::vector<float> (512, 0.0f);
 };
 
-/** The practice tools: metronome, looper and take recorder, applied to the
-    output of the signal chain. The looper and the recorder hear the processed
-    guitar, and the recorder also hears the loop. The metronome is only heard,
-    never recorded or looped. */
+/** The practice tools: metronome, looper, jam track and take recorder, applied
+    to the output of the signal chain. The looper hears only the processed
+    guitar. The recorder hears that, the loop and the jam track. The metronome
+    is only heard, never recorded or looped. */
 class PracticeTools
 {
 public:
@@ -317,6 +349,44 @@ public:
     Metronome& getMetronome() noexcept       { return metronome; }
     Looper& getLooper() noexcept             { return looper; }
     TakeRecorder& getRecorder() noexcept     { return recorder; }
+    JamTrack& getJamTrack() noexcept         { return jamTrack; }
+
+    /** Message thread: the looper's main button. While the band plays and
+        loops are locked to it, recording starts on the next bar line and the
+        loop closes by itself after a whole number of bars.
+
+        If loops are locked and nothing is recorded yet, but the band isn't
+        playing, the band is started too (after a count-in, if `countIn`), and
+        recording starts on its first bar. */
+    void pressLooperMain (bool countIn = true);
+
+    void setLoopsLockedToBand (bool shouldLock) noexcept   { lockToBand.store (shouldLock); }
+    bool areLoopsLockedToBand() const noexcept             { return lockToBand.load(); }
+
+    /** Bars in a locked loop, or 0 for the band's whole progression. */
+    void setLockedLoopBars (int bars) noexcept   { lockedBars.store (juce::jmax (0, bars)); }
+    int getLockedLoopBars() const noexcept       { return lockedBars.load(); }
+
+    /** True while the looper waits for the next bar line to start or close. */
+    bool isLooperWaitingForBar() const noexcept  { return waitingForBar.load(); }
+
+    /** Message thread: forgets a Record loop press that is still waiting for
+        the band to start, for when the band is stopped before it comes in. */
+    /** Message thread: the looper's Overdub button. While the band plays and
+        loops are locked to it, overdubs start and stop on the next bar line. */
+    void pressLooperOverdub();
+
+    void cancelLooperWaitForBand() noexcept
+    {
+        if (awaitingBand.exchange (false))
+        {
+            pressQueued.store (false);
+            waitingForBar.store (false);
+        }
+    }
+
+    /** True while a locked loop records and will close by itself. */
+    bool isLooperRecordingLocked() const noexcept  { return lockedRecording.load(); }
 
     /** `dry` is the raw guitar input (may be null). `left` and `right` hold the
         chain's output on entry and the final output on return. With `muted`
@@ -327,4 +397,22 @@ private:
     Metronome metronome;
     Looper looper;
     TakeRecorder recorder;
+    JamTrack jamTrack;
+
+    void runLooper (float* left, float* right, int numSamples) noexcept;
+
+    std::atomic<bool> lockToBand { true };
+    std::atomic<int> lockedBars { 0 };
+    std::atomic<bool> pressQueued { false };
+    std::atomic<bool> overdubQueued { false };
+    std::atomic<bool> awaitingBand { false };   // a press that started the band, until the band is heard
+    std::atomic<bool> waitingForBar { false };
+    std::atomic<bool> lockedRecording { false };
+    int barsRecorded = 0;
+    int barsWanted = 0;
+    bool lockedOverdub = false;   // a locked overdub ends by itself after one pass
+    int overdubBars = 0;
+    int overdubBarsWanted = 0;
+
+    juce::AudioBuffer<float> band;
 };

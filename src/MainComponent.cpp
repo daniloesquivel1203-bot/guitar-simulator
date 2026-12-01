@@ -2,7 +2,7 @@
 
 #include "ui/AudioSettingsPanel.h"
 #include "ui/Dialogs.h"
-#include "ui/PracticePanel.h"
+#include "ui/JamPanel.h"
 #include "ui/Theme.h"
 #include "ui/TunerPanel.h"
 
@@ -71,9 +71,10 @@ MainComponent::MainComponent (AudioEngine& engineToUse)
     tunerButton.onClick = [this] { showTuner(); };
     addAndMakeVisible (tunerButton);
 
-    practiceButton.setTooltip ("Metronome, looper and recording.");
-    practiceButton.onClick = [this] { showPractice(); };
-    addAndMakeVisible (practiceButton);
+    jamButton.setTooltip ("Jam: a backing band in any key and style, plus the metronome, looper and take recorder.");
+    jamButton.onClick = [this] { showJam(); };
+    addAndMakeVisible (jamButton);
+    JamPanel::applySettings (engine);
 
     chainStack.onSelect = [this] (int index) { selectBlock (index); };
     chainStack.onToggle = [this] (int index)
@@ -198,7 +199,7 @@ void MainComponent::paint (juce::Graphics& g)
     paintCap (g, stack.removeFromBottom (capHeight));
 
     // The floor the pedal stands on.
-    if (! showingTuner && ! showingPractice)
+    if (! showingTuner && ! showingJam)
     {
         auto floor = area.withTrimmedBottom (trayHeight);
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2b2d33), (float) floor.getCentreX(), (float) floor.getY() + (float) floor.getHeight() * 0.35f,
@@ -288,7 +289,7 @@ void MainComponent::paintCap (juce::Graphics& g, juce::Rectangle<int> area) cons
 
 bool MainComponent::isWidePanelShowing() const
 {
-    return showingTuner || showingPractice || widePanel;
+    return showingTuner || showingJam || widePanel;
 }
 
 void MainComponent::resized()
@@ -303,7 +304,7 @@ void MainComponent::resized()
     topRow.removeFromRight (8);
     tunerButton.setBounds (topRow.removeFromRight (80));
     topRow.removeFromRight (8);
-    practiceButton.setBounds (topRow.removeFromRight (90));
+    jamButton.setBounds (topRow.removeFromRight (64));
     topRow.removeFromRight (16);
     slotBButton.setBounds (topRow.removeFromRight (30));
     slotAButton.setBounds (topRow.removeFromRight (30));
@@ -345,7 +346,7 @@ void MainComponent::resized()
     // Right: the amp. The tuner, practice tools and the bigger pedal editors use its space too.
     const bool wide = isWidePanelShowing();
     ampRig.setVisible (! wide);
-    pedalTray.setVisible (! showingTuner && ! showingPractice);
+    pedalTray.setVisible (! showingTuner && ! showingJam);
 
     if (! wide)
         ampRig.setBounds (area.removeFromRight (rigWidth));
@@ -353,7 +354,7 @@ void MainComponent::resized()
     if (pedalTray.isVisible())
         pedalTray.setBounds (area.removeFromBottom (trayHeight));
 
-    if (! showingTuner && ! showingPractice && ! wide)
+    if (! showingTuner && ! showingJam && ! wide)
         layoutNeighbours (area);
     else
     {
@@ -434,7 +435,7 @@ void MainComponent::rebuildChain (int fallbackIndex)
                 return std::make_unique<EffectPanel> (pedal->getEffect(), pedal_look::pedalColour (pedal->type),
                                                       pedal->type.category, std::move (onRemove),
                     SharedTempo { [this] { return engine.getPractice().getMetronome().getBpm(); },
-                                  [this] (double bpm) { PracticePanel::setTempo (engine, bpm); } });
+                                  [this] (double bpm) { JamPanel::setTempo (engine, bpm); } });
             });
         }
     };
@@ -462,7 +463,7 @@ void MainComponent::rebuildChain (int fallbackIndex)
     if (auto* overview = dynamic_cast<ChainOverview*> (detailPanel.get()))
         overview->setTiles (tiles);
 
-    if (showingTuner || showingPractice)
+    if (showingTuner || showingJam)
     {
         chainStack.setSelected (-1);
         return;
@@ -511,9 +512,9 @@ void MainComponent::selectBlock (int index)
     {
         chainStack.setSelected (index);
         selectedBlock = panelBlock = chainStack.getTiles()[(size_t) index].enabled;
-        showingTuner = showingPractice = widePanel = false;
+        showingTuner = showingJam = widePanel = false;
         tunerButton.setToggleState (false, juce::dontSendNotification);
-        practiceButton.setToggleState (false, juce::dontSendNotification);
+            jamButton.setToggleState (false, juce::dontSendNotification);
         detailPanel.reset();
         panelPedal.reset();
         showChainOverview();
@@ -527,9 +528,9 @@ void MainComponent::selectBlock (int index)
 
     chainStack.setSelected (index);
     selectedBlock = panelBlock = chainStack.getTiles()[(size_t) index].enabled;
-    showingTuner = showingPractice = false;
+    showingTuner = showingJam = false;
     tunerButton.setToggleState (false, juce::dontSendNotification);
-    practiceButton.setToggleState (false, juce::dontSendNotification);
+    jamButton.setToggleState (false, juce::dontSendNotification);
     detailPanel.reset();   // closes the tuner first, if it was open
     panelPedal = tilePedals[(size_t) index];
     detailPanel = panelMakers[(size_t) index]();
@@ -639,9 +640,9 @@ void MainComponent::addFromTray (const juce::String& description, Pedalboard::Si
 
     // Open the new pedal, even if the tuner was showing.
     selectedBlock = &added->getEffect().enabled;
-    showingTuner = showingPractice = false;
+    showingTuner = showingJam = false;
     tunerButton.setToggleState (false, juce::dontSendNotification);
-    practiceButton.setToggleState (false, juce::dontSendNotification);
+    jamButton.setToggleState (false, juce::dontSendNotification);
     rebuildChain();
 }
 
@@ -700,9 +701,9 @@ void MainComponent::showTuner()
     chainStack.setSelected (-1);
     selectedBlock = panelBlock = nullptr;
     showingTuner = true;
-    showingPractice = false;
+    showingJam = false;
     tunerButton.setToggleState (true, juce::dontSendNotification);
-    practiceButton.setToggleState (false, juce::dontSendNotification);
+    jamButton.setToggleState (false, juce::dontSendNotification);
     detailPanel.reset();
     panelPedal.reset();
     detailPanel = std::make_unique<TunerPanel> (engine);
@@ -710,10 +711,10 @@ void MainComponent::showTuner()
     resized();
 }
 
-void MainComponent::showPractice()
+void MainComponent::showJam()
 {
-    // Pressing the button again goes back to the amp. The tools keep running.
-    if (showingPractice)
+    // Pressing the button again goes back to the amp. The band keeps playing.
+    if (showingJam)
     {
         selectAmp();
         return;
@@ -721,13 +722,13 @@ void MainComponent::showPractice()
 
     chainStack.setSelected (-1);
     selectedBlock = panelBlock = nullptr;
-    showingPractice = true;
+    showingJam = true;
     showingTuner = false;
-    practiceButton.setToggleState (true, juce::dontSendNotification);
+    jamButton.setToggleState (true, juce::dontSendNotification);
     tunerButton.setToggleState (false, juce::dontSendNotification);
     detailPanel.reset();
     panelPedal.reset();
-    detailPanel = std::make_unique<PracticePanel> (engine);
+    detailPanel = std::make_unique<JamPanel> (engine);
     addAndMakeVisible (*detailPanel);
     resized();
 }
@@ -743,13 +744,12 @@ void MainComponent::timerCallback()
     inputMeter.update (chain.readInputPeak(), chain.readInputClipped());
     outputMeter.update (chain.readOutputPeak(), false);
 
-    // Shows when the metronome, looper or recorder is running behind another panel.
-    const auto practiceText = PracticePanel::isBusy (engine.getPractice()) && ! showingPractice
-                                  ? juce::String::fromUTF8 ("Practice \xe2\x80\xa2")
-                                  : juce::String ("Practice");
+    // Shows when the band, metronome, looper or recorder is running behind another panel.
+    const auto jamText = JamPanel::isAnythingRunning (engine) && ! showingJam ? juce::String::fromUTF8 ("Jam \xe2\x80\xa2")
+                                                                   : juce::String ("Jam");
 
-    if (practiceButton.getButtonText() != practiceText)
-        practiceButton.setButtonText (practiceText);
+    if (jamButton.getButtonText() != jamText)
+        jamButton.setButtonText (jamText);
 
     // Keeps the brick lights, and the amp brick's voicing and cabinet, in step with the controls.
     {

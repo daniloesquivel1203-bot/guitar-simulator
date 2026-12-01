@@ -55,6 +55,12 @@ void Metronome::process (float* left, float* right, int numSamples) noexcept
 
     wasRunning = run;
 
+    if (restartRequested.exchange (false) && run)
+    {
+        samplesToNextBeat = 0.0;
+        beat = 0;
+    }
+
     if (! run)
         currentBeat.store (-1);
 
@@ -180,6 +186,7 @@ void Looper::prepare (double newSampleRate)
     length = pos = 0;
     liveSlot = foldSource = foldTarget = -1;
     heldCommand.reset();
+    audioCommand = false;
     state.store (State::empty);
     loopLength.store (0);
     position.store (0);
@@ -222,8 +229,11 @@ bool Looper::needsFreeSlot (const Message& message) const noexcept
     if (message.command == Command::main)
         return current == State::empty;
 
+    // During an overdub, a new layer needs a slot unless the current one
+    // recorded nothing and is handed back.
     return message.command == Command::overdub
-           && (current == State::recording || current == State::playing || current == State::stopped);
+           && (current == State::recording || current == State::playing || current == State::stopped
+               || (current == State::overdubbing && overdubWrote));
 }
 
 void Looper::doBackgroundWork() noexcept
@@ -240,8 +250,8 @@ void Looper::doBackgroundWork() noexcept
 
         for (int k = foldDone; k < foldDone + todo; ++k)
         {
-            target.left[k] += source.left[k];
-            target.right[k] += source.right[k];
+            target.left[k] += source.left[k] * foldRatio;
+            target.right[k] += source.right[k] * foldRatio;
             source.left[k] = source.right[k] = 0.0f;
         }
 
@@ -280,6 +290,12 @@ void Looper::runCommands() noexcept
     doBackgroundWork();
 
     // A command waiting for a free layer runs first, to keep commands in order.
+    if (audioCommand && ! heldCommand.has_value())
+    {
+        audioCommand = false;
+        heldCommand = Message { audioCommandIsOverdub ? Command::overdub : Command::main, 0 };
+    }
+
     if (heldCommand.has_value())
     {
         if (needsFreeSlot (*heldCommand) && findFreeSlot() < 0)
@@ -361,8 +377,10 @@ void Looper::handle (const Message& message) noexcept
             }
             else if (current == State::overdubbing)
             {
+                // Each press starts a new layer: the one being recorded is kept
+                // and the next begins straight away. Record loop or Stop ends it.
                 finishOverdub();
-                state.store (State::playing);
+                beginOverdub();
             }
             else if (current == State::stopped)
             {
@@ -421,7 +439,10 @@ int Looper::claimSlot() noexcept
     auto& slot = slots[(size_t) index];
     slot.use = SlotUse::layer;
     slot.gain = 1.0f;
+    slot.userGain = 1.0f;
     slot.dirty = slot.cleared = 0;
+    layerGainDb[(size_t) index].store (0.0f);
+    layerMuted[(size_t) index].store (false);
     slotIds[(size_t) index].store (nextLayerId++, std::memory_order_relaxed);
 
     for (auto& peak : layerPeaks[(size_t) index])
@@ -510,6 +531,11 @@ void Looper::beginOverdub() noexcept
         foldSource = laneSlots[1].load (std::memory_order_relaxed);
         foldDone = 0;
         slots[(size_t) foldSource].use = SlotUse::folding;
+
+        // The folded layer joins the first lane at its own level, as heard.
+        const auto sourceGain = getUserGainTarget (foldSource);
+        const auto targetGain = getUserGainTarget (foldTarget);
+        foldRatio = targetGain > 0.0001f ? sourceGain / targetGain : sourceGain;
 
         for (int bin = 0; bin < layerBins; ++bin)
         {
@@ -641,6 +667,46 @@ void Looper::finishOverdub() noexcept
     liveSlot = -1;
 }
 
+int Looper::findSlotForLayer (int layerId) const noexcept
+{
+    if (layerId != 0)
+        for (int i = 0; i < numSlots; ++i)
+            if (slotIds[(size_t) i].load (std::memory_order_relaxed) == layerId)
+                return i;
+
+    return -1;
+}
+
+float Looper::getUserGainTarget (int slotIndex) const noexcept
+{
+    return layerMuted[(size_t) slotIndex].load() ? 0.0f
+                                                 : juce::Decibels::decibelsToGain (layerGainDb[(size_t) slotIndex].load());
+}
+
+void Looper::setLayerGainDb (int layerId, float db) noexcept
+{
+    if (const auto slot = findSlotForLayer (layerId); slot >= 0)
+        layerGainDb[(size_t) slot].store (juce::jlimit (minLayerDb, maxLayerDb, db));
+}
+
+float Looper::getLayerGainDb (int layerId) const noexcept
+{
+    const auto slot = findSlotForLayer (layerId);
+    return slot >= 0 ? layerGainDb[(size_t) slot].load() : 0.0f;
+}
+
+void Looper::setLayerMuted (int layerId, bool muted) noexcept
+{
+    if (const auto slot = findSlotForLayer (layerId); slot >= 0)
+        layerMuted[(size_t) slot].store (muted);
+}
+
+bool Looper::isLayerMuted (int layerId) const noexcept
+{
+    const auto slot = findSlotForLayer (layerId);
+    return slot >= 0 && layerMuted[(size_t) slot].load();
+}
+
 void Looper::process (const float* inLeft, const float* inRight, float* outLeft, float* outRight, int numSamples) noexcept
 {
     runCommands();
@@ -656,10 +722,22 @@ void Looper::process (const float* inLeft, const float* inRight, float* outLeft,
     std::array<Slot*, numSlots> sounding {};
     int numSounding = 0;
 
+    // Each layer's own level glides to its setting over the block, so changes don't click.
+    std::array<float, numSlots> userStep {};
+
     if (playsBack)
-        for (auto& slot : slots)
+        for (int index = 0; index < numSlots; ++index)
+        {
+            auto& slot = slots[(size_t) index];
+
             if (slot.use == SlotUse::layer || slot.use == SlotUse::fading || slot.use == SlotUse::folding)
+            {
+                // A layer moving into another plays at the level it is moving in with.
+                const auto target = slot.use == SlotUse::folding ? slot.userGain : getUserGainTarget (index);
+                userStep[(size_t) numSounding] = (target - slot.userGain) / (float) juce::jmax (1, numSamples);
                 sounding[(size_t) numSounding++] = &slot;
+            }
+        }
 
     auto* live = liveSlot >= 0 ? &slots[(size_t) liveSlot] : nullptr;
 
@@ -689,8 +767,9 @@ void Looper::process (const float* inLeft, const float* inRight, float* outLeft,
                 if (slot.use == SlotUse::fading)
                     slot.gain = juce::jmax (0.0f, slot.gain - fadeStep);
 
-                playL += slot.left[pos] * slot.gain;
-                playR += slot.right[pos] * slot.gain;
+                slot.userGain += userStep[(size_t) s];
+                playL += slot.left[pos] * slot.gain * slot.userGain;
+                playR += slot.right[pos] * slot.gain * slot.userGain;
             }
 
             if (current == State::overdubbing)
@@ -873,11 +952,218 @@ void PracticeTools::prepare (double sampleRate, int maxBlockSize)
     metronome.prepare (sampleRate);
     looper.prepare (sampleRate);
     recorder.prepare (sampleRate, maxBlockSize);
+    jamTrack.prepare (sampleRate);
+    band.setSize (2, juce::jmax (1, maxBlockSize), false, false, true);
+    pressQueued.store (false);
+    overdubQueued.store (false);
+    awaitingBand.store (false);
+    waitingForBar.store (false);
+    lockedRecording.store (false);
+}
+
+void PracticeTools::pressLooperMain (bool countIn)
+{
+    const auto state = looper.getState();
+
+    // Locked, with nothing recorded and the band stopped: start the band, and
+    // record from its first bar. (A song that plays once isn't started.)
+    if (lockToBand.load() && state == Looper::State::empty && ! jamTrack.isPlaying()
+        && jamTrack.isLooping() && jamTrack.getLengthBeats() > 0.0)
+    {
+        awaitingBand.store (true);
+        pressQueued.store (true);
+        waitingForBar.store (true);
+        jamTrack.start (countIn);
+        return;
+    }
+
+    const bool lockable = lockToBand.load() && jamTrack.isPlaying()
+                          && (state == Looper::State::empty || lockedRecording.load()
+                              || state == Looper::State::overdubbing);
+
+    if (lockable)
+    {
+        pressQueued.store (true);
+        waitingForBar.store (true);
+    }
+    else
+    {
+        looper.pressMain();
+    }
+}
+
+void PracticeTools::pressLooperOverdub()
+{
+    const auto state = looper.getState();
+    const bool hasLoop = state == Looper::State::playing || state == Looper::State::overdubbing;
+
+    if (lockToBand.load() && jamTrack.isPlaying() && hasLoop)
+    {
+        // A second press before the bar line takes the first one back.
+        if (overdubQueued.exchange (false))
+        {
+            waitingForBar.store (pressQueued.load());
+            return;
+        }
+
+        overdubQueued.store (true);
+        waitingForBar.store (true);
+    }
+    else
+    {
+        looper.pressOverdub();
+    }
+}
+
+void PracticeTools::runLooper (float* left, float* right, int numSamples) noexcept
+{
+    const auto bar = jamTrack.getBarLineOffset();
+    int split = -1;
+    bool splitIsOverdub = false;
+
+    // The band was asked to start but hasn't yet: keep waiting for its first bar.
+    if (awaitingBand.load())
+    {
+        if (jamTrack.isPlaying())
+            awaitingBand.store (false);
+        else
+        {
+            looper.process (left, right, left, right, numSamples);
+            return;
+        }
+    }
+
+    if (! jamTrack.isPlaying())
+    {
+        // The band stopped: a loop that was waiting for it starts or closes now.
+        if (pressQueued.exchange (false))
+            split = 0;
+
+        if (lockedRecording.load() && split < 0)
+            split = 0;
+
+        if (split < 0 && overdubQueued.exchange (false))
+        {
+            split = 0;
+            splitIsOverdub = true;
+        }
+
+        lockedRecording.store (false);
+    }
+    else if (bar >= 0)
+    {
+        if (pressQueued.exchange (false))
+        {
+            split = bar;
+
+            if (looper.getState() == Looper::State::empty)
+            {
+                // Recording starts on this bar line and stops after a whole number of bars.
+                const auto progressionBars = juce::roundToInt (jamTrack.getLengthBeats() / 4.0);
+                barsWanted = lockedBars.load() > 0 ? lockedBars.load() : juce::jmax (1, progressionBars);
+                barsRecorded = 0;
+                lockedRecording.store (true);
+            }
+            else
+            {
+                lockedRecording.store (false);
+            }
+        }
+        else if (lockedRecording.load() && ++barsRecorded >= barsWanted)
+        {
+            split = bar;
+            lockedRecording.store (false);
+        }
+        else if (overdubQueued.exchange (false))
+        {
+            // Overdubs start on bar lines too. Each one is a new layer that
+            // records one pass of the loop; pressing again during one starts
+            // the next layer at the bar line.
+            split = bar;
+            splitIsOverdub = true;
+            const auto barSamples = 4.0 * 60.0 / juce::jmax (20.0, metronome.getBpm()) * looper.getSampleRate();
+            overdubBarsWanted = juce::jmax (1, juce::roundToInt (looper.getLength() / barSamples));
+            overdubBars = 0;
+            lockedOverdub = true;
+        }
+        else if (lockedOverdub)
+        {
+            if (looper.getState() != Looper::State::overdubbing)
+            {
+                lockedOverdub = false;
+            }
+            else if (++overdubBars >= overdubBarsWanted)
+            {
+                split = bar;
+                lockedOverdub = false;
+            }
+        }
+    }
+    else
+    {
+        lockedOverdub = lockedOverdub && looper.getState() == Looper::State::overdubbing;
+    }
+
+    if (split < 0 || split >= numSamples)
+    {
+        looper.process (left, right, left, right, numSamples);
+    }
+    else
+    {
+        if (split > 0)
+            looper.process (left, right, left, right, split);
+
+        if (splitIsOverdub)
+            looper.pressOverdubFromAudioThread();
+        else
+            looper.pressMainFromAudioThread();
+
+        looper.process (left + split, right + split, left + split, right + split, numSamples - split);
+    }
+
+    if (! pressQueued.load() && ! overdubQueued.load())
+        waitingForBar.store (false);
 }
 
 void PracticeTools::process (const float* dry, float* left, float* right, int numSamples, bool muted) noexcept
 {
-    looper.process (left, right, left, right, numSamples);
+    // Blocks bigger than the space set aside are done in pieces.
+    if (numSamples > band.getNumSamples())
+    {
+        for (int offset = 0; offset < numSamples; offset += band.getNumSamples())
+        {
+            const auto count = juce::jmin (band.getNumSamples(), numSamples - offset);
+            process (dry != nullptr ? dry + offset : nullptr, left + offset, right == left ? left + offset : right + offset, count, muted);
+        }
+
+        return;
+    }
+
+    // The band is made first, so the looper knows where its bar lines fall,
+    // but it is added after the looper, so loops hold only the guitar.
+    auto* bandLeft = band.getWritePointer (0);
+    auto* bandRight = band.getWritePointer (1);
+    juce::FloatVectorOperations::clear (bandLeft, numSamples);
+    juce::FloatVectorOperations::clear (bandRight, numSamples);
+    jamTrack.process (bandLeft, bandRight, numSamples, metronome.getBpm());
+
+    runLooper (left, right, numSamples);
+
+    if (right == left)
+    {
+        juce::FloatVectorOperations::addWithMultiply (left, bandLeft, 0.5f, numSamples);
+        juce::FloatVectorOperations::addWithMultiply (left, bandRight, 0.5f, numSamples);
+    }
+    else
+    {
+        juce::FloatVectorOperations::add (left, bandLeft, numSamples);
+        juce::FloatVectorOperations::add (right, bandRight, numSamples);
+    }
+
+    // A clicking metronome lines up with the band when it starts.
+    if (jamTrack.takeStartedFlag())
+        metronome.restartBar();
+
     recorder.write (dry, left, right, numSamples);
 
     if (muted)
@@ -892,7 +1178,7 @@ void PracticeTools::process (const float* dry, float* left, float* right, int nu
 
     metronome.process (left, right, numSamples);
 
-    // The loop and the click are added after the chain's limiter, so keep the
+    // The loop, the band and the click are added after the chain's limiter, so keep the
     // total inside full scale.
     juce::FloatVectorOperations::clip (left, left, -1.0f, 1.0f, numSamples);
 

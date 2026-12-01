@@ -31,6 +31,14 @@ FetchContent_Declare(Eigen
 
 FetchContent_MakeAvailable(NeuralAmpModelerCore Eigen)
 
+# TinySoundFont plays SoundFont (.sf2) files for the jam band. MIT licensed,
+# a single header.
+FetchContent_Declare(TinySoundFont
+    GIT_REPOSITORY https://github.com/schellingb/TinySoundFont.git
+    GIT_TAG        a3621a19c6504885cd9583e6e26c35bc954fc8ec
+    SOURCE_SUBDIR  none)
+FetchContent_MakeAvailable(TinySoundFont)
+
 file(GLOB NAM_SOURCES
     "${neuralampmodelercore_SOURCE_DIR}/NAM/*.cpp"
     "${neuralampmodelercore_SOURCE_DIR}/NAM/*/*.cpp")
@@ -77,6 +85,13 @@ target_sources(GuitarSimulator
         src/engine/AudioEngine.cpp
         src/engine/Cabinet.cpp
         src/engine/CustomPedalLibrary.cpp
+        src/engine/JamArranger.cpp
+        src/engine/JamSetup.cpp
+        src/engine/JamTone.cpp
+        src/engine/JamSoundFont.cpp
+        src/engine/JamSynths.cpp
+        src/engine/JamTheory.cpp
+        src/engine/JamTrack.cpp
         src/engine/Pedalboard.cpp
         src/engine/Practice.cpp
         src/engine/Presets.cpp
@@ -102,14 +117,16 @@ target_sources(GuitarSimulator
         src/ui/PatchPanel.cpp
         src/ui/PedalLook.cpp
         src/ui/PedalTray.cpp
+        src/ui/JamPanel.cpp
+        src/ui/JamToneEditors.cpp
         src/ui/LooperLayersView.cpp
-        src/ui/PracticePanel.cpp
         src/ui/PresetBar.cpp
         src/ui/Theme.cpp
         src/ui/TonePanels.cpp
         src/ui/TunerPanel.cpp)
 
 target_include_directories(GuitarSimulator PRIVATE src)
+target_include_directories(GuitarSimulator SYSTEM PRIVATE "${tinysoundfont_SOURCE_DIR}")
 
 target_compile_definitions(GuitarSimulator
     PRIVATE
@@ -154,6 +171,13 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             src/engine/AmpModel.cpp
             src/engine/Cabinet.cpp
             src/engine/CustomPedalLibrary.cpp
+            src/engine/JamArranger.cpp
+            src/engine/JamSetup.cpp
+            src/engine/JamTone.cpp
+        src/engine/JamSoundFont.cpp
+            src/engine/JamSynths.cpp
+            src/engine/JamTheory.cpp
+            src/engine/JamTrack.cpp
             src/engine/Pedalboard.cpp
             src/engine/Practice.cpp
             src/engine/Presets.cpp
@@ -180,6 +204,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             tests/PatchPedalTests.cpp
             tests/EffectTests.cpp
             tests/InputRoutingTests.cpp
+            tests/JamTrackTests.cpp
             tests/PedalLibraryTests.cpp
             tests/PedalboardTests.cpp
             tests/PerformanceTests.cpp
@@ -193,6 +218,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             tests/TestSignals.h)
 
     target_include_directories(GuitarSimulatorTests PRIVATE src)
+    target_include_directories(GuitarSimulatorTests SYSTEM PRIVATE "${tinysoundfont_SOURCE_DIR}")
 
     target_compile_definitions(GuitarSimulatorTests
         PRIVATE

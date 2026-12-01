@@ -122,26 +122,91 @@ As on a real board, where a pedal sits changes how it sounds:
   Folders show as submenus in the preset list.
 - **Find a preset:** Ctrl+F, or More > Find a preset.
 
-## Practice tools
+## Jam tracks
 
-Click **Practice** at the top to open the metronome, looper and recorder. They
-keep running when you switch to another panel, and a dot on the Practice
-button shows that something is still on.
+Click **Jam** at the top for a backing band to play along with, plus the
+practice tools: metronome, looper and take recorder. They all keep running
+when you switch to another panel, and a dot on the Jam button shows that
+something is still on.
 
-- **Metronome:** Start, set the tempo (or tap it with **Tap** four times or
-  more), and choose the beats per bar. The first beat of the bar is a higher
-  click unless you untick the accent. The click is only heard, never looped
-  or recorded.
-- **Looper:** works like a looper pedal with one main button. Press
-  **Record**, play a phrase, then press **Play** at the moment it should
-  start repeating. Press **Overdub** to add a layer on top and **Play** to
-  keep it. **Undo** takes back the last layer, **Stop** pauses, **Clear**
-  throws the loop away. Loops can be up to 90 seconds and record the sound
-  you hear, pedals and amp included.
-- **Record to WAV:** each take saves two files in
-  `Documents\Guitar Simulator\Recordings`: the sound you hear (with the loop,
-  without the click), and a `(dry)` file with the plain guitar exactly as it
-  came in, so it can be played back through a different sound later.
+- **Style:** rock, hard rock, blues shuffle, jazz swing, funk, pop, country,
+  reggae or ballad. The style decides the drum beat, the bass line and how
+  the chords are played. Picking one also sets a typical tempo and
+  progression for it (your own chord edits are kept).
+- **Key and chords:** choose the key's home note and major or minor, then a
+  common progression. Click any chord in the chart to swap it for another
+  chord that fits the key (they are listed with their Roman numerals), any
+  other chord, change how long it lasts, or add and remove chords. Changing
+  the key moves the whole progression.
+- **Song sections:** the tabs over the chord chart (Verse, Chorus, Bridge,
+  and **+** for more) each hold their own chords. While the band plays,
+  clicking another section lines it up to start when the current one comes
+  round to its end; click it again to stay. Right-click a tab to rename,
+  move or delete it. **End** plays a one-bar ending on the next bar line
+  and stops.
+- **Feel:** next to Count in. *Natural* (the default) plays like real
+  players: the drums drive, the bass and chords sit a few milliseconds
+  behind, strong beats are leaned on, and no two hits are quite the same,
+  differently on every pass. *Loose* is more so, *Tight* less, and *On the
+  grid* plays every note exactly.
+- **Play:** with **Count in** ticked the band starts after four clicks. The
+  chart lights up the chord being played, and the line under it shows the
+  chord's notes, the next chord, and scales that fit the key.
+- **Mix:** drums, bass, rhythm guitar, piano and organ each have an on/off
+  switch and a level, and **Band** sets the whole band against your guitar.
+- **Tone:** each instrument's **Tone** button opens its sound (for example
+  a clean, crunch or distorted guitar, a finger, pick or upright bass, an
+  electric piano, or a jazz or brush drum kit), bass, treble and how much of
+  it goes into the room. **Band tone**, by the Mix title, sets the room's
+  size and reverb and the whole band's warmth and brightness. Every sound
+  choice plays with a SoundFont; with the built-in sounds only the guitar's
+  drive and the upright bass change. Tone is saved with saved jams.
+- **My loop:** under the mix, **Add a WAV loop...** puts a recording of your
+  own (a drum loop, a percussion groove, a synth pad) into the band. It
+  should start on beat 1. The app guesses how many bars it holds (change it
+  in the bars box) and sets the tempo so it plays at its own speed. It then
+  repeats in time with the band from its first bar; at another tempo it
+  plays faster or slower, like a tape. Turn the band's drums off to use your
+  own drum loop instead. **x** takes it out.
+- **Saved jams:** the box at the top right keeps whole jams under a name: the
+  style, key, sections and chords, tempo, mix and your loop. **Save** saves
+  the jam you are on (or asks for a name); **Save as a new jam...**,
+  **Delete this jam** and **Open the Jams folder** are in the box. Jams are
+  small files in `Documents\Guitar Simulator\Jams`.
+- **Sound:** *Built-in* uses instruments made in the app. For a more real
+  sound, choose a SoundFont: a `.sf2` file of recorded instruments. Free
+  General MIDI ones such as GeneralUser GS work well. Put them in
+  `Documents\Guitar Simulator\SoundFonts` (the first one there is used
+  automatically) or pick **Load a SoundFont file...**. Songs use the same
+  sound.
+- **Metronome:** in its own box under Band. Tick **On** to start the click,
+  with or without the band, and set its level, the beats per bar and
+  whether beat 1 is accented. The tempo (or **Tap** four times or more) is
+  shared with the band. The click is only heard, never looped or recorded.
+- **Loops:** the looper sits under the chord chart and works like a looper
+  pedal; loops can be up to 90 seconds. **Loops** in the Mix sets how loud
+  they play back.
+  Each layer gets its own lane there; press a lane's **x** to drop a layer
+  you don't like and **Overdub** to add another. With **Lock to bars**
+  ticked, **Record loop** starts on the next bar (and if the band isn't
+  playing, starts the band and records from its first bar, after the
+  count-in) and stops by itself after the whole progression (or 1, 2, 4 or
+  8 bars), so the loop stays in time with the band. Each press of **Overdub** starts a new layer (pressed during an
+  overdub, it keeps that layer and starts the next); **Record loop** or
+  **Stop** ends it. Locked to bars, an overdub starts on the next bar line
+  and ends by itself after one pass of the loop. Untick **Lock to
+  bars** to start and stop it yourself. Loops hold only your guitar.
+  Each lane also has **M** to mute that layer and a level bar (drag it,
+  double-click for 0 dB) to balance the layers.
+  **Record take**, under the mix, saves two files in
+  `Documents\Guitar Simulator\Recordings` (**Open folder** opens it): the
+  sound you hear, band and loop included but not the click, and a `(dry)`
+  file with the plain guitar so it can be played through a different sound
+  later.
+- The tempo is the metronome's, so the click, the band and synced delays
+  always agree. The band is heard and goes into recorded takes, but not into
+  the looper. It keeps playing in other panels; a dot on the Jam button
+  shows it.
 
 ## Build on Windows
 
