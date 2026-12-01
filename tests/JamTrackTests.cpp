@@ -1089,3 +1089,34 @@ TEST_CASE ("held chords join up instead of stopping short")
         }
     }
 }
+
+TEST_CASE ("the band's feel puts the players a little behind the beat")
+{
+    const auto onset = [] (float feel)
+    {
+        JamTrack track;
+        track.prepare (rate);
+        track.setArrangement (arrangement (Style::rock));
+        track.setFeel (feel);
+
+        for (int i = 0; i < numInstruments; ++i)
+            track.setOn ((Instrument) i, (Instrument) i == Instrument::bass);
+
+        track.start (false);
+        const auto r = run (track, 0.5);
+        REQUIRE (r.finite());
+
+        for (size_t i = 0; i < r.left.size(); ++i)
+            if (std::abs (r.left[i]) > 0.002f)
+                return (double) i / rate;
+
+        return 1.0;
+    };
+
+    const auto tight = onset (0.0f);
+    const auto loose = onset (1.0f);
+    INFO ("tight " << tight << " s, loose " << loose << " s");
+    CHECK (tight < 0.005);
+    CHECK (loose > tight + 0.008);
+    CHECK (loose < tight + 0.04);
+}

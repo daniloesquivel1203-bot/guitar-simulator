@@ -43,6 +43,8 @@ struct SectionTab final : public juce::TextButton
 
 const juce::StringArray sectionNames { "Verse", "Chorus", "Bridge", "Solo", "Intro", "Outro" };
 const char* const countInKey = "jam.countIn";
+const char* const feelKey = "jam.feel";
+const std::array<float, 4> feelAmounts { 0.0f, 0.25f, 0.5f, 0.9f };
 const char* const masterKey = "jam.masterDb";
 const char* const lockKey = "jam.loopLock";
 const char* const loopBarsKey = "jam.loopBars";
@@ -214,6 +216,22 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     countIn.setTooltip ("Clicks four beats before the band comes in, so you can get ready.");
     countIn.onClick = [this] { engine.getSettings().setValue (countInKey, countIn.getToggleState()); };
     addAndMakeVisible (countIn);
+
+    feelBox.addItem ("On the grid", 1);
+    feelBox.addItem ("Tight", 2);
+    feelBox.addItem ("Natural", 3);
+    feelBox.addItem ("Loose", 4);
+    feelBox.setTooltip ("How the band plays together. Natural sits each player a little behind the beat with "
+                        "every hit a bit different, like real players; Loose more so; On the grid is exact.");
+    track.setFeel ((float) settings.getDoubleValue (feelKey, 0.5));
+    showFeel();
+    feelBox.onChange = [this]
+    {
+        const auto amount = feelAmounts[(size_t) juce::jlimit (0, 3, feelBox.getSelectedId() - 1)];
+        track.setFeel (amount);
+        engine.getSettings().setValue (feelKey, amount);
+    };
+    addAndMakeVisible (feelBox);
 
     bpm.setSliderStyle (juce::Slider::LinearHorizontal);
     bpm.setTextBoxStyle (juce::Slider::TextBoxRight, false, 72, 22);
@@ -628,6 +646,19 @@ void JamPanel::refreshSoundBox()
 
     const auto index = soundFiles.indexOf (current);
     soundBox.setSelectedId (index >= 0 ? index + 2 : 1, juce::dontSendNotification);
+}
+
+void JamPanel::showFeel()
+{
+    // The nearest of the choices to the stored amount.
+    const auto amount = track.getFeel();
+    int best = 0;
+
+    for (int i = 1; i < (int) feelAmounts.size(); ++i)
+        if (std::abs (feelAmounts[(size_t) i] - amount) < std::abs (feelAmounts[(size_t) best] - amount))
+            best = i;
+
+    feelBox.setSelectedId (best + 1, juce::dontSendNotification);
 }
 
 void JamPanel::chooseBackingLoop()
@@ -1469,6 +1500,7 @@ jam::JamSetup JamPanel::captureSetup() const
 
     setup.bpm = engine.getPractice().getMetronome().getBpm();
     setup.countIn = countIn.getToggleState();
+    setup.feel = track.getFeel();
     setup.masterDb = track.getMasterDb();
 
     if (const auto* loop = track.getBackingLoop())
@@ -1523,6 +1555,9 @@ void JamPanel::applySetup (const jam::JamSetup& setup)
     refreshBackingLoop();
     setTempo (engine, setup.bpm);
     countIn.setToggleState (setup.countIn, juce::dontSendNotification);
+    track.setFeel (setup.feel);
+    settings.setValue (feelKey, setup.feel);
+    showFeel();
     settings.setValue (countInKey, setup.countIn);
 
     track.setMasterDb (setup.masterDb);
@@ -1937,7 +1972,11 @@ void JamPanel::resized()
         area.removeFromTop (gap);
         bpm.setBounds (area.removeFromTop (rowHeight));
         area.removeFromTop (4);
-        countIn.setBounds (area.removeFromTop (rowHeight - 4));
+        {
+            auto countRow = area.removeFromTop (rowHeight - 4);
+            feelBox.setBounds (countRow.removeFromRight (juce::jmax (90, countRow.getWidth() / 2)).withSizeKeepingCentre (juce::jmax (90, countRow.getWidth() / 2), rowHeight - 4));
+            countIn.setBounds (countRow);
+        }
         area.removeFromTop (gap);
 
         // Each choice has its caption above it, so the boxes get the full width.

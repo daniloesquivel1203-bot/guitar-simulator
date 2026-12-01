@@ -460,7 +460,18 @@ private:
         e.beat = juce::jmax (0.0, stepToBeat (step) + jitter (timing));
         const auto end = stepToBeat (endStep);
         e.lengthBeats = (float) juce::jmax (0.05, (end - stepToBeat (step)) * gate);
-        e.velocity = juce::jlimit (0.05f, 1.0f, velocity + jitter (0.05f));
+        // Players lean on the strong beats: the top of the bar most, offbeats least.
+        const bool timekeeper = instrument == Instrument::drums
+                                && kind != (std::uint8_t) Drum::closedHat && kind != (std::uint8_t) Drum::ride
+                                && kind != (std::uint8_t) Drum::pedalHat;
+        const auto inBar = ((step % stepsPerBar) + stepsPerBar) % stepsPerBar;
+        const auto accent = timekeeper ? 1.0f
+                          : inBar == 0          ? 1.0f
+                          : inBar % 8 == 0      ? 0.96f
+                          : inBar % 4 == 0      ? 0.92f
+                          : inBar % 2 == 0      ? 0.87f
+                                                : 0.82f;
+        e.velocity = juce::jlimit (0.05f, 1.0f, velocity * accent + jitter (0.04f));
 
         for (auto note : notes)
             if (e.numNotes < NoteEvent::maxNotes && note >= 0 && note < 128)

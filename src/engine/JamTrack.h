@@ -97,6 +97,13 @@ public:
     void setOn (jam::Instrument i, bool on) noexcept      { enabled[(size_t) i].store (on); }
     bool isOn (jam::Instrument i) const noexcept          { return enabled[(size_t) i].load(); }
 
+    /** How loosely the band plays, 0 to 1: at 0 every note is exactly on the
+        grid at the written level; higher, each player sits a little behind the
+        beat in their own way and no two hits are quite the same, different on
+        every pass. 0.5 is a natural band. */
+    void setFeel (float amount) noexcept   { feel.store (juce::jlimit (0.0f, 1.0f, amount)); }
+    float getFeel() const noexcept         { return feel.load(); }
+
     void setMasterDb (float db) noexcept   { masterDb.store (juce::jlimit (minLevelDb, maxLevelDb, db)); }
     float getMasterDb() const noexcept     { return masterDb.load(); }
 
@@ -142,6 +149,8 @@ private:
     void renderChunk (float* left, float* right, int numSamples, double samplesPerBeat, int chunkStart) noexcept;
     void fireEvents (double from, double to, double samplesPerBeat, int chunkStart) noexcept;
     void fire (const jam::NoteEvent&, double samplesPerBeat) noexcept;
+    void play (const jam::NoteEvent&, int lengthSamples) noexcept;
+    void runDelayed (int numSamples) noexcept;
     void stopAllVoices() noexcept;
     void seekTo (double beat) noexcept;
     void swapSoundFont() noexcept;
@@ -170,6 +179,19 @@ private:
     std::array<std::atomic<float>, jam::numInstruments> levelsDb;
     std::array<std::atomic<bool>, jam::numInstruments> enabled;
     std::atomic<float> masterDb { -6.0f };
+    std::atomic<float> feel { 0.5f };
+
+    // Notes held back a few milliseconds by the feel.
+    struct Delayed
+    {
+        jam::NoteEvent event;
+        int samplesLeft = 0;
+        int length = 0;
+    };
+    static constexpr int maxDelayed = 256;
+    std::array<Delayed, maxDelayed> delayed {};
+    int numDelayed = 0;
+    juce::Random feelRandom { 0x6a616d };
     std::array<float, jam::numInstruments> gains {};
 
     double sampleRate = 48000.0;

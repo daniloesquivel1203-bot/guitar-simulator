@@ -151,7 +151,9 @@ private:
 
     // Setup
     juce::TextButton playButton { "Play" };
-    juce::ToggleButton countIn { "Count in one bar" };
+    juce::ToggleButton countIn { "Count in" };
+    juce::ComboBox feelBox;
+    void showFeel();
     juce::Slider bpm;
     juce::TextButton tapButton { "Tap" };
     juce::Label styleLabel { {}, "Style" }, keyLabel { {}, "Key" }, progressionLabel { {}, "Chords" };

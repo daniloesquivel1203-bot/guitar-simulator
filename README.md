@@ -144,6 +144,11 @@ something is still on.
   round to its end; click it again to stay. Right-click a tab to rename,
   move or delete it. **End** plays a one-bar ending on the next bar line
   and stops.
+- **Feel:** next to Count in. *Natural* (the default) plays like real
+  players: the drums drive, the bass and chords sit a few milliseconds
+  behind, strong beats are leaned on, and no two hits are quite the same,
+  differently on every pass. *Loose* is more so, *Tight* less, and *On the
+  grid* plays every note exactly.
 - **Play:** with **Count in** ticked the band starts after four clicks. The
   chart lights up the chord being played, and the line under it shows the
   chord's notes, the next chord, and scales that fit the key.

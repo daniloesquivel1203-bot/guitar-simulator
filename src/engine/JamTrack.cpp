@@ -301,6 +301,7 @@ void JamTrack::seekTo (double beat) noexcept
 
 void JamTrack::stopAllVoices() noexcept
 {
+    numDelayed = 0;
     drums.stopAll();
     bass.stopAll();
     guitar.stopAll();
@@ -349,7 +350,74 @@ void JamTrack::fire (const jam::NoteEvent& e, double samplesPerBeat) noexcept
         return;
 
     const auto length = (int) (e.lengthBeats * samplesPerBeat);
+    const auto amount = feel.load (std::memory_order_relaxed);
 
+    if (amount <= 0.001f)
+    {
+        play (e, length);
+        return;
+    }
+
+    // Each player's own pocket: the drums drive, the bass and chords sit a
+    // touch behind them, by a slightly different amount on every note. Only
+    // delays are possible here, so the time is measured from the beat.
+    float laidBackMs = 0.0f, spreadMs = 0.0f, levelSpread = 0.0f;
+
+    switch (e.instrument)
+    {
+        case Instrument::drums:
+        {
+            const auto drum = (jam::Drum) e.kind;
+            const bool timekeeper = drum == jam::Drum::kick || drum == jam::Drum::snare || drum == jam::Drum::crash;
+            laidBackMs = 0.0f;
+            spreadMs = timekeeper ? 3.0f : 7.0f;
+            levelSpread = timekeeper ? 0.06f : 0.16f;
+            break;
+        }
+        case Instrument::bass:   laidBackMs = 5.0f; spreadMs = 7.0f;  levelSpread = 0.08f; break;
+        case Instrument::guitar: laidBackMs = 6.0f; spreadMs = 10.0f; levelSpread = 0.12f; break;
+        case Instrument::keys:   laidBackMs = 5.0f; spreadMs = 10.0f; levelSpread = 0.12f; break;
+        case Instrument::organ:  laidBackMs = 4.0f; spreadMs = 6.0f;  levelSpread = 0.06f; break;
+    }
+
+    // 0.5 is a natural band; 1 is twice as loose.
+    const auto scale = amount * 2.0f;
+    auto event = e;
+    event.velocity = juce::jlimit (0.05f, 1.0f, e.velocity * (1.0f + (feelRandom.nextFloat() * 2.0f - 1.0f) * levelSpread * scale));
+    const auto ms = (laidBackMs + feelRandom.nextFloat() * spreadMs) * scale;
+    const auto delay = (int) (ms * 0.001 * sampleRate);
+
+    if (delay <= 0 || numDelayed >= maxDelayed)
+    {
+        play (event, length);
+        return;
+    }
+
+    delayed[(size_t) numDelayed++] = { event, delay, juce::jmax (1, length - delay / 2) };
+}
+
+void JamTrack::runDelayed (int numSamples) noexcept
+{
+    for (int i = 0; i < numDelayed;)
+    {
+        auto& d = delayed[(size_t) i];
+        d.samplesLeft -= numSamples;
+
+        if (d.samplesLeft > 0)
+        {
+            ++i;
+            continue;
+        }
+
+        const auto event = d.event;
+        const auto length = d.length;
+        delayed[(size_t) i] = delayed[(size_t) --numDelayed];
+        play (event, length);
+    }
+}
+
+void JamTrack::play (const jam::NoteEvent& e, int length) noexcept
+{
     if (soundFontBand.isActive())
     {
         soundFontBand.play (e, length);
@@ -518,6 +586,9 @@ void JamTrack::renderChunk (float* left, float* right, int numSamples, double sa
 
     if (running && current != nullptr)
         fireEvents (position, position + numSamples / samplesPerBeat, samplesPerBeat, chunkStart);
+
+    if (numDelayed > 0)
+        runDelayed (numSamples);
 
     drums.render (parts[(size_t) Instrument::drums].data(), drumRight.data(), numSamples);
     bass.render (parts[(size_t) Instrument::bass].data(), numSamples);
