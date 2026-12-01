@@ -315,6 +315,54 @@ std::vector<int> keysVoicing (const ChordNotes& c, Style style)
     return closeVoicing (pcs, 66);
 }
 
+/** The same chord moved to the inversion nearest `previous`, as a keyboard
+    player keeps their hand in place and moves each finger as little as it can
+    from one chord to the next. Stays within a few semitones of where `voicing`
+    sits, so the part doesn't wander off up or down. */
+std::vector<int> leadFrom (const std::vector<int>& previous, const std::vector<int>& voicing)
+{
+    if (previous.empty() || voicing.empty())
+        return voicing;
+
+    std::vector<int> pcs;
+
+    for (auto n : voicing)
+        pcs.push_back (wrap12 (n));
+
+    const auto centre = (voicing.front() + voicing.back()) / 2;
+    std::vector<int> best = voicing;
+    auto bestCost = 1.0e9f;
+
+    for (int shift = -6; shift <= 6; ++shift)
+    {
+        const auto candidate = closeVoicing (pcs, centre + shift);
+        float cost = 0.4f * (float) std::abs (shift);
+
+        // Each note's distance to the nearest note of the last chord, and the other way.
+        for (auto n : candidate)
+        {
+            auto d = 99;
+            for (auto p : previous) d = juce::jmin (d, std::abs (n - p));
+            cost += (float) d;
+        }
+
+        for (auto p : previous)
+        {
+            auto d = 99;
+            for (auto n : candidate) d = juce::jmin (d, std::abs (n - p));
+            cost += 0.5f * (float) d;
+        }
+
+        if (cost < bestCost)
+        {
+            bestCost = cost;
+            best = candidate;
+        }
+    }
+
+    return best;
+}
+
 std::vector<int> organVoicing (const ChordNotes& c)
 {
     std::vector<int> pcs;
@@ -647,6 +695,19 @@ private:
                 default: break;
             }
 
+            // Into a new chord, the last short note before it often leads there:
+            // a step below or above the next root, as bassists walk into changes.
+            const bool approachStyle = style == Style::pop || style == Style::country || style == Style::ballad
+                                       || style == Style::reggae;
+            const auto next = chordAtStep (end);
+
+            if (approachStyle && c != 'R' && end - start <= 4 && end < totalSteps
+                && slotAtStep (end) != slotAtStep (start) && next.rootPc != chord.rootPc && random.nextFloat() < 0.6f)
+            {
+                const auto target = nearest (next.rootPc, note);
+                note = target + (target > note ? -1 : (random.nextBool() ? 2 : 1));
+            }
+
             add (Instrument::bass, start, end, velocityFor (c, 0.5f, 0.7f, 0.85f),
                  { clampToRange (note, 28, 52) }, 0, false, end - start >= 2 ? legatoBass : 0.85f);
         });
@@ -758,7 +819,8 @@ private:
         walkPattern (patterns.keys, [this] (char c, int start, int end)
         {
             const auto chord = chordAtStep (start);
-            auto right = keysVoicing (chord, style);
+            auto right = leadFrom (lastKeys, keysVoicing (chord, style));
+            lastKeys = right;
             const auto upper = juce::CharacterFunctions::isUpperCase ((juce::juce_wchar) c);
 
             if (c >= '1' && c <= '4')
@@ -797,8 +859,9 @@ private:
             for (const auto& hit : figure)
             {
                 const auto step = bar * stepsPerBar + hit.step;
+                lastKeys = leadFrom (lastKeys, keysVoicing (chordAtStep (step), style));
                 add (Instrument::keys, step, step + hit.length, 0.5f + random.nextFloat() * 0.15f,
-                     keysVoicing (chordAtStep (step), style), 0, false, 0.85f);
+                     lastKeys, 0, false, 0.85f);
             }
         }
     }
@@ -809,7 +872,8 @@ private:
         walkPattern (pattern, [this, instrument] (char c, int start, int end)
         {
             const auto upper = juce::CharacterFunctions::isUpperCase ((juce::juce_wchar) c);
-            add (instrument, start, end, upper ? 0.7f : 0.5f, organVoicing (chordAtStep (start)), 0, false,
+            lastOrgan = leadFrom (lastOrgan, organVoicing (chordAtStep (start)));
+            add (instrument, start, end, upper ? 0.7f : 0.5f, lastOrgan, 0, false,
                  end - start <= 1 ? 0.6f : legatoPad);
         }, true);
     }
@@ -825,6 +889,7 @@ private:
     int numBars = 0;
     int totalSteps = 0;
     std::vector<NoteEvent> events;
+    std::vector<int> lastKeys, lastOrgan;   // the last chord each keyboard played, for voice leading
 };
 }
 

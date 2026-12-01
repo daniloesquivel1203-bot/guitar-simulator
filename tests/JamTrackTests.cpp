@@ -1120,3 +1120,39 @@ TEST_CASE ("the band's feel puts the players a little behind the beat")
     CHECK (loose > tight + 0.008);
     CHECK (loose < tight + 0.04);
 }
+
+TEST_CASE ("piano and organ move to the nearest shape of the next chord")
+{
+    for (auto style : { Style::rock, Style::pop, Style::ballad, Style::jazz })
+    {
+        const auto a = arrange (preset ("I - V - vi - IV").slots, { 7, Mode::major }, style);
+        INFO (getStyleInfo (style).name);
+
+        for (auto part : { Instrument::keys, Instrument::organ })
+        {
+            const NoteEvent* last = nullptr;
+
+            for (const auto& e : a.events)
+            {
+                if (e.instrument != part || e.numNotes < 3)
+                    continue;
+
+                if (last != nullptr)
+                {
+                    // Every note of the new chord is within a fourth of a note of the last one.
+                    for (int i = 0; i < e.numNotes; ++i)
+                    {
+                        auto d = 99;
+
+                        for (int j = 0; j < last->numNotes; ++j)
+                            d = std::min (d, std::abs (e.notes[(size_t) i] - last->notes[(size_t) j]));
+
+                        CHECK (d <= 5);
+                    }
+                }
+
+                last = &e;
+            }
+        }
+    }
+}
