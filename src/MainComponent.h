@@ -8,6 +8,7 @@
 #include "ui/ChainStack.h"
 #include "ui/CustomPedalPanel.h"
 #include "ui/PatchPanel.h"
+#include "ui/SongPanel.h"
 #include "ui/LevelMeter.h"
 #include "ui/NeighbourPedal.h"
 #include "ui/PedalTray.h"
@@ -72,6 +73,7 @@ private:
     void showSlotMenu (juce::Component& target);
     juce::TextButton tunerButton { "Tuner" };
     juce::TextButton jamButton { "Jam" };
+    juce::TextButton songsButton { "Songs" };
     juce::TextButton settingsButton { "Audio settings" };
 
     juce::Label inputHeading { {}, "IN" };
@@ -90,6 +92,7 @@ private:
     void selectAmp();
     void showTuner();
     void showJam();
+    void showSongs();
     void showAddMenu (juce::Rectangle<int> screenArea);
     void addFromTray (const juce::String& description, Pedalboard::Side, int index);
     void addFromTray (const juce::String& description);
@@ -120,6 +123,8 @@ private:
     Parameter* panelBlock = nullptr;
     bool showingTuner = false;
     bool showingJam = false;
+    bool showingSongs = false;
+    SongSession songSession;   // the loaded song outlives its panel
     bool widePanel = false;   // a Custom or Patch pedal's editor, which needs the amp's space too
     std::unique_ptr<TonePanel> detailPanel;
 

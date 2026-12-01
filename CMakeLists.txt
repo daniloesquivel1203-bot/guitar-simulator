@@ -96,6 +96,10 @@ target_sources(GuitarSimulator
         src/engine/Practice.cpp
         src/engine/Presets.cpp
         src/engine/SignalChain.cpp
+        src/engine/TabArrangement.cpp
+        src/engine/TabFile.cpp
+        src/engine/TabGuitarProOld.cpp
+        src/engine/TabSong.cpp
         src/engine/Tuner.cpp
         src/engine/effects/BlockDsp.cpp
         src/engine/effects/CustomPedal.cpp
@@ -121,6 +125,8 @@ target_sources(GuitarSimulator
         src/ui/JamToneEditors.cpp
         src/ui/LooperLayersView.cpp
         src/ui/PresetBar.cpp
+        src/ui/SongPanel.cpp
+        src/ui/TabView.cpp
         src/ui/Theme.cpp
         src/ui/TonePanels.cpp
         src/ui/TunerPanel.cpp)
@@ -182,7 +188,13 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             src/engine/Practice.cpp
             src/engine/Presets.cpp
             src/engine/SignalChain.cpp
+            src/engine/TabArrangement.cpp
+            src/engine/TabFile.cpp
+            src/engine/TabGuitarProOld.cpp
+            src/engine/TabSong.cpp
             src/engine/Tuner.cpp
+            src/ui/TabView.cpp
+            src/ui/Theme.cpp
             src/engine/effects/BlockDsp.cpp
             src/engine/effects/CustomPedal.cpp
             src/engine/effects/PatchPedal.cpp
@@ -214,6 +226,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             tests/SafetyLimiterTests.cpp
             tests/SignalChainTests.cpp
             tests/SoundLabTests.cpp
+            tests/TabTests.cpp
             tests/TempoSyncTests.cpp
             tests/TestSignals.h)
 
@@ -232,6 +245,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             juce::juce_audio_basics
             juce::juce_audio_formats
             juce::juce_dsp
+            juce::juce_gui_basics
             Catch2::Catch2WithMain
             nam_core
         PUBLIC
