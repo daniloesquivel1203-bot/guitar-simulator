@@ -2,6 +2,7 @@
 
 #include "JamSoundFont.h"
 #include "JamSynths.h"
+#include "JamTone.h"
 
 #include <atomic>
 #include <memory>
@@ -97,6 +98,41 @@ public:
     void setOn (jam::Instrument i, bool on) noexcept      { enabled[(size_t) i].store (on); }
     bool isOn (jam::Instrument i) const noexcept          { return enabled[(size_t) i].load(); }
 
+    /** How loosely the band plays, 0 to 1: at 0 every note is exactly on the
+        grid at the written level; higher, each player sits a little behind the
+        beat in their own way and no two hits are quite the same, different on
+        every pass. 0.5 is a natural band. */
+    void setFeel (float amount) noexcept   { feel.store (juce::jlimit (0.0f, 1.0f, amount)); }
+    float getFeel() const noexcept         { return feel.load(); }
+
+    // Tone. Each instrument: a sound (a program from jam::getSoundChoices, or
+    // -1 for the style's own), bass and treble in dB, and how much of it goes to
+    // the room (1 is the usual amount). The band: the room's size (0 to 1) and
+    // level (1 is the usual), and its warmth and brightness in dB.
+    static constexpr float maxToneDb = 12.0f;
+    void setSound (jam::Instrument i, int program) noexcept   { sounds[(size_t) i].store (program); soundsChanged.store (true); }
+    int getSound (jam::Instrument i) const noexcept           { return sounds[(size_t) i].load(); }
+    void setBassDb (jam::Instrument i, float db) noexcept     { bassDb[(size_t) i].store (juce::jlimit (-maxToneDb, maxToneDb, db)); }
+    float getBassDb (jam::Instrument i) const noexcept        { return bassDb[(size_t) i].load(); }
+    void setTrebleDb (jam::Instrument i, float db) noexcept   { trebleDb[(size_t) i].store (juce::jlimit (-maxToneDb, maxToneDb, db)); }
+    float getTrebleDb (jam::Instrument i) const noexcept      { return trebleDb[(size_t) i].load(); }
+    void setReverb (jam::Instrument i, float amount) noexcept { partReverb[(size_t) i].store (juce::jlimit (0.0f, 3.0f, amount)); }
+    float getReverb (jam::Instrument i) const noexcept        { return partReverb[(size_t) i].load(); }
+
+    void setRoomSize (float size) noexcept      { roomSize.store (juce::jlimit (0.0f, 1.0f, size)); }
+    float getRoomSize() const noexcept          { return roomSize.load(); }
+    void setRoomLevel (float amount) noexcept   { reverbAmount.store (juce::jlimit (0.0f, 3.0f, amount)); }
+    float getRoomLevel() const noexcept         { return reverbAmount.load(); }
+    void setWarmthDb (float db) noexcept        { warmthDb.store (juce::jlimit (-maxToneDb, maxToneDb, db)); }
+    float getWarmthDb() const noexcept          { return warmthDb.load(); }
+    void setBrightnessDb (float db) noexcept    { brightnessDb.store (juce::jlimit (-maxToneDb, maxToneDb, db)); }
+    float getBrightnessDb() const noexcept      { return brightnessDb.load(); }
+
+    static constexpr float defaultRoomSize = 0.45f;
+
+    jam::BandTone getTone() const;
+    void setTone (const jam::BandTone&);
+
     void setMasterDb (float db) noexcept   { masterDb.store (juce::jlimit (minLevelDb, maxLevelDb, db)); }
     float getMasterDb() const noexcept     { return masterDb.load(); }
 
@@ -142,10 +178,13 @@ private:
     void renderChunk (float* left, float* right, int numSamples, double samplesPerBeat, int chunkStart) noexcept;
     void fireEvents (double from, double to, double samplesPerBeat, int chunkStart) noexcept;
     void fire (const jam::NoteEvent&, double samplesPerBeat) noexcept;
+    void play (const jam::NoteEvent&, int lengthSamples) noexcept;
+    void runDelayed (int numSamples) noexcept;
     void stopAllVoices() noexcept;
     void seekTo (double beat) noexcept;
     void swapSoundFont() noexcept;
     void swapBackingLoop() noexcept;
+    void applySounds() noexcept;
     void renderBackingLoop (float* left, float* right, int numSamples, int firstSample, double samplesPerBeat) noexcept;
     double tempoAt (double beat, double fallback) const noexcept;
 
@@ -170,6 +209,19 @@ private:
     std::array<std::atomic<float>, jam::numInstruments> levelsDb;
     std::array<std::atomic<bool>, jam::numInstruments> enabled;
     std::atomic<float> masterDb { -6.0f };
+    std::atomic<float> feel { 0.5f };
+
+    // Notes held back a few milliseconds by the feel.
+    struct Delayed
+    {
+        jam::NoteEvent event;
+        int samplesLeft = 0;
+        int length = 0;
+    };
+    static constexpr int maxDelayed = 256;
+    std::array<Delayed, maxDelayed> delayed {};
+    int numDelayed = 0;
+    juce::Random feelRandom { 0x6a616d };
     std::array<float, jam::numInstruments> gains {};
 
     double sampleRate = 48000.0;
@@ -193,8 +245,19 @@ private:
     std::atomic<bool> fontRequested { false };
     std::unique_ptr<jam::SoundFont> currentFont;
     juce::File soundFontFile;
-    std::array<float, chunk> fontLeft {}, fontRight {};
     juce::Reverb room;
+
+    std::array<std::atomic<int>, jam::numInstruments> sounds { -1, -1, -1, -1, -1 };
+    std::array<int, jam::numInstruments> appliedSounds { -1, -1, -1, -1, -1 };
+    std::atomic<bool> soundsChanged { false };
+    std::array<std::atomic<float>, jam::numInstruments> bassDb {}, trebleDb {};
+    std::array<std::atomic<float>, jam::numInstruments> partReverb { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    std::atomic<float> roomSize { defaultRoomSize }, reverbAmount { 1.0f }, warmthDb { 0.0f }, brightnessDb { 0.0f };
+    float appliedRoomSize = -1.0f;
+    std::array<jam::ShelfEq, jam::numInstruments> partEq;
+    jam::ShelfEq bandEq;
+    std::array<std::array<float, chunk>, jam::numInstruments> partLeft {}, partRight {};
+    std::array<float, chunk> busLeft {}, busRight {};
 
     std::atomic<jam::BackingLoop*> pendingLoop { nullptr };
     std::atomic<jam::BackingLoop*> retiredLoop { nullptr };

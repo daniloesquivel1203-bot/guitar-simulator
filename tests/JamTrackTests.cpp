@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <functional>
 #include <cmath>
 
 using namespace jam;
@@ -1046,4 +1047,241 @@ TEST_CASE ("a file that isn't audio is not taken as a backing loop")
     CHECK (BackingLoop::load (file, error) == nullptr);
     CHECK (error.isNotEmpty());
     file.deleteFile();
+}
+
+//==============================================================================
+TEST_CASE ("held chords join up instead of stopping short")
+{
+    // C for two bars, then F for two: the organ holds each chord across its bars.
+    const Progression slots { { { 0, Quality::major }, 8 }, { { 5, Quality::major }, 8 } };
+
+    for (auto style : { Style::rock, Style::pop, Style::ballad })
+    {
+        const auto a = arrange (slots, { 0, Mode::major }, style);
+        INFO (getStyleInfo (style).name);
+
+        std::vector<const NoteEvent*> organ, keys, bass;
+
+        for (const auto& e : a.events)
+        {
+            if (e.instrument == Instrument::organ)  organ.push_back (&e);
+            if (e.instrument == Instrument::keys)   keys.push_back (&e);
+            if (e.instrument == Instrument::bass)   bass.push_back (&e);
+        }
+
+        // One held organ chord per chord, not one per bar.
+        REQUIRE (organ.size() == 2);
+        CHECK (organ[0]->lengthBeats >= 8.0f);
+        CHECK (organ[1]->beat >= 7.9);
+
+        // Held piano chords last until the next one starts (the pedal down).
+        for (size_t i = 0; i + 1 < keys.size(); ++i)
+            if (keys[i + 1]->beat - keys[i]->beat >= 1.0)
+                CHECK (keys[i]->beat + keys[i]->lengthBeats >= keys[i + 1]->beat);
+
+        // The ballad's held bass notes (no rests in its line) leave next to no gap.
+        for (size_t i = 0; style == Style::ballad && i + 1 < bass.size(); ++i)
+        {
+            const auto gap = bass[i + 1]->beat - (bass[i]->beat + bass[i]->lengthBeats);
+            const auto span = bass[i + 1]->beat - bass[i]->beat;
+
+            if (span >= 0.5)
+                CHECK (gap < 0.05 * span + 0.02);
+        }
+    }
+}
+
+TEST_CASE ("the band's feel puts the players a little behind the beat")
+{
+    const auto onset = [] (float feel)
+    {
+        JamTrack track;
+        track.prepare (rate);
+        track.setArrangement (arrangement (Style::rock));
+        track.setFeel (feel);
+
+        for (int i = 0; i < numInstruments; ++i)
+            track.setOn ((Instrument) i, (Instrument) i == Instrument::bass);
+
+        track.start (false);
+        const auto r = run (track, 0.5);
+        REQUIRE (r.finite());
+
+        for (size_t i = 0; i < r.left.size(); ++i)
+            if (std::abs (r.left[i]) > 0.002f)
+                return (double) i / rate;
+
+        return 1.0;
+    };
+
+    const auto tight = onset (0.0f);
+    const auto loose = onset (1.0f);
+    INFO ("tight " << tight << " s, loose " << loose << " s");
+    CHECK (tight < 0.005);
+    CHECK (loose > tight + 0.008);
+    CHECK (loose < tight + 0.04);
+}
+
+TEST_CASE ("piano and organ move to the nearest shape of the next chord")
+{
+    for (auto style : { Style::rock, Style::pop, Style::ballad, Style::jazz })
+    {
+        const auto a = arrange (preset ("I - V - vi - IV").slots, { 7, Mode::major }, style);
+        INFO (getStyleInfo (style).name);
+
+        for (auto part : { Instrument::keys, Instrument::organ })
+        {
+            const NoteEvent* last = nullptr;
+
+            for (const auto& e : a.events)
+            {
+                if (e.instrument != part || e.numNotes < 3)
+                    continue;
+
+                if (last != nullptr)
+                {
+                    // Every note of the new chord is within a fourth of a note of the last one.
+                    for (int i = 0; i < e.numNotes; ++i)
+                    {
+                        auto d = 99;
+
+                        for (int j = 0; j < last->numNotes; ++j)
+                            d = std::min (d, std::abs (e.notes[(size_t) i] - last->notes[(size_t) j]));
+
+                        CHECK (d <= 5);
+                    }
+                }
+
+                last = &e;
+            }
+        }
+    }
+}
+
+//==============================================================================
+namespace
+{
+// Energy above and below about 1 kHz, from a one-pole split.
+std::pair<double, double> lowAndHigh (const Render& r)
+{
+    double lowE = 0.0, highE = 0.0, state = 0.0;
+    const auto a = std::exp (-2.0 * juce::MathConstants<double>::pi * 1000.0 / rate);
+
+    for (auto x : r.left)
+    {
+        state = (1.0 - a) * x + a * state;
+        lowE += state * state;
+        highE += (x - state) * (x - state);
+    }
+
+    return { lowE, highE };
+}
+
+Render toneRun (std::function<void (JamTrack&)> setUp, Instrument only = Instrument::drums, double seconds = 4.0)
+{
+    JamTrack track;
+    track.prepare (rate);
+    track.setArrangement (arrangement (Style::rock));
+    track.setFeel (0.0f);
+
+    for (int i = 0; i < numInstruments; ++i)
+        track.setOn ((Instrument) i, (Instrument) i == only);
+
+    setUp (track);
+    track.start (false);
+    return run (track, seconds);
+}
+}
+
+TEST_CASE ("each instrument's bass and treble shape its sound")
+{
+    const auto plain = lowAndHigh (toneRun ([] (JamTrack&) {}));
+    const auto dark = lowAndHigh (toneRun ([] (JamTrack& t) { t.setTrebleDb (Instrument::drums, -12.0f); }));
+    const auto boomy = lowAndHigh (toneRun ([] (JamTrack& t) { t.setBassDb (Instrument::drums, 9.0f); }));
+
+    CHECK (dark.second < plain.second * 0.5);
+    CHECK (std::abs (dark.first - plain.first) < plain.first * 0.5);
+    CHECK (boomy.first > plain.first * 1.5);
+
+    // Another instrument's settings leave the drums alone.
+    const auto other = lowAndHigh (toneRun ([] (JamTrack& t) { t.setTrebleDb (Instrument::bass, -12.0f); }));
+    CHECK (std::abs (other.second - plain.second) < plain.second * 0.01);
+}
+
+TEST_CASE ("the band's warmth, brightness and room change the whole band")
+{
+    const auto plain = lowAndHigh (toneRun ([] (JamTrack&) {}));
+    const auto bright = lowAndHigh (toneRun ([] (JamTrack& t) { t.setBrightnessDb (9.0f); }));
+    const auto warm = lowAndHigh (toneRun ([] (JamTrack& t) { t.setWarmthDb (9.0f); }));
+    CHECK (bright.second > plain.second * 1.5);
+    CHECK (warm.first > plain.first * 1.5);
+
+    // More room: a longer, louder tail once the band stops.
+    const auto tail = [] (float level, float size)
+    {
+        JamTrack track;
+        track.prepare (rate);
+        track.setArrangement (arrangement (Style::rock));
+        track.setRoomLevel (level);
+        track.setRoomSize (size);
+        track.start (false);
+        run (track, 2.0);
+        track.stop();
+        return run (track, 1.5).rms ((size_t) (0.3 * rate), (size_t) (1.5 * rate));
+    };
+
+    const auto dry = tail (0.0f, 0.45f);
+    const auto wet = tail (2.0f, 0.9f);
+    INFO ("dry " << dry << ", wet " << wet);
+    CHECK (wet > dry * 3.0f);
+}
+
+TEST_CASE ("choosing a sound for the built-in guitar and bass")
+{
+    // A distorted guitar is louder in the highs than a clean one at the same level.
+    const auto clean = lowAndHigh (toneRun ([] (JamTrack& t) { t.setSound (Instrument::guitar, 27); }, Instrument::guitar));
+    const auto dist = lowAndHigh (toneRun ([] (JamTrack& t) { t.setSound (Instrument::guitar, 30); }, Instrument::guitar));
+    CHECK (dist.second > clean.second * 1.2);
+
+    for (auto i : { Instrument::drums, Instrument::bass, Instrument::guitar, Instrument::keys, Instrument::organ })
+    {
+        const auto& choices = getSoundChoices (i);
+        REQUIRE (choices.size() >= 2);
+        CHECK (choices.front().program == -1);
+    }
+}
+
+// Needs JAM_TEST_SOUNDFONT.
+TEST_CASE ("a SoundFont band plays the chosen sounds and kits")
+{
+    const auto path = juce::SystemStats::getEnvironmentVariable ("JAM_TEST_SOUNDFONT", {});
+
+    if (path.isEmpty())
+    {
+        SKIP ("JAM_TEST_SOUNDFONT is not set");
+    }
+
+    for (const auto& kit : getSoundChoices (Instrument::drums))
+    {
+        INFO (kit.name);
+        juce::String error;
+        auto font = SoundFont::load (juce::File (path), error);
+        REQUIRE (font != nullptr);
+        const auto* fontPtr = font.get();
+
+        JamTrack track;
+        track.prepare (rate);
+        track.setArrangement (arrangement (Style::rock));
+        track.setSoundFont (std::move (font));
+        track.setSound (Instrument::drums, kit.program);
+        track.setSound (Instrument::guitar, 30);
+        track.setTrebleDb (Instrument::keys, -6.0f);
+        track.start (false);
+
+        const auto r = run (track, 3.0);
+        CHECK (r.finite());
+        CHECK (r.peak() > 0.05f);
+        CHECK (r.peak() < 1.0f);
+        CHECK (fontPtr->channelPlaysDrumKit (9));
+    }
 }

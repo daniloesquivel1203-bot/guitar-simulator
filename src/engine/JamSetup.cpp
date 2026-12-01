@@ -12,6 +12,8 @@ juce::String JamSetup::toJson() const
     root->setProperty ("bpm", bpm);
     root->setProperty ("countIn", countIn);
     root->setProperty ("masterDb", masterDb);
+    root->setProperty ("feel", feel);
+    root->setProperty ("tone", tone.toVar());
 
     if (backingLoopPath.isNotEmpty())
     {
@@ -63,6 +65,8 @@ bool JamSetup::fromJson (const juce::String& text, JamSetup& result)
     setup.bpm = root.hasProperty ("bpm") ? (double) root["bpm"] : 100.0;
     setup.countIn = root.hasProperty ("countIn") ? (bool) root["countIn"] : true;
     setup.masterDb = root.hasProperty ("masterDb") ? (float) (double) root["masterDb"] : -6.0f;
+    setup.tone = BandTone::fromVar (root["tone"]);
+    setup.feel = root.hasProperty ("feel") ? juce::jlimit (0.0f, 1.0f, (float) (double) root["feel"]) : 0.5f;
 
     if (const auto loop = root["backingLoop"]; loop.isObject())
     {

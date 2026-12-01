@@ -144,11 +144,23 @@ something is still on.
   round to its end; click it again to stay. Right-click a tab to rename,
   move or delete it. **End** plays a one-bar ending on the next bar line
   and stops.
+- **Feel:** next to Count in. *Natural* (the default) plays like real
+  players: the drums drive, the bass and chords sit a few milliseconds
+  behind, strong beats are leaned on, and no two hits are quite the same,
+  differently on every pass. *Loose* is more so, *Tight* less, and *On the
+  grid* plays every note exactly.
 - **Play:** with **Count in** ticked the band starts after four clicks. The
   chart lights up the chord being played, and the line under it shows the
   chord's notes, the next chord, and scales that fit the key.
 - **Mix:** drums, bass, rhythm guitar, piano and organ each have an on/off
   switch and a level, and **Band** sets the whole band against your guitar.
+- **Tone:** each instrument's **Tone** button opens its sound (for example
+  a clean, crunch or distorted guitar, a finger, pick or upright bass, an
+  electric piano, or a jazz or brush drum kit), bass, treble and how much of
+  it goes into the room. **Band tone**, by the Mix title, sets the room's
+  size and reverb and the whole band's warmth and brightness. Every sound
+  choice plays with a SoundFont; with the built-in sounds only the guitar's
+  drive and the upright bass change. Tone is saved with saved jams.
 - **My loop:** under the mix, **Add a WAV loop...** puts a recording of your
   own (a drum loop, a percussion groove, a synth pad) into the band. It
   should start on beat 1. The app guesses how many bars it holds (change it

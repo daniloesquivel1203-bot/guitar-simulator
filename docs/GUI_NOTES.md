@@ -47,7 +47,7 @@ on any of this; the UI only reads and writes `Parameter`s.
 | `ui/NeighbourPedal.h` | The faded pedals beside the open one. |
 | `ui/ChainOverview.h` | The whole chain, patched with cables, shown when Amp & Cab is picked. |
 | `ui/PedalTray.*` | Category tabs and mini pedals. Drags carry `pedal:<key>` or `mine:<name>`. |
-| `ui/JamPanel.*` | Jam tracks: style, key and progression, the clickable chord chart with the loop layers under it, a metronome box under the band setup, and the band's mix with the loop level, the player's own backing loop and take recording. Section tabs sit over the chart, saved jams on the panel's title row. Also the practice tools' settings. |
+| `ui/JamPanel.*` | Jam tracks: style, key and progression, the clickable chord chart with the loop layers under it, a metronome box under the band setup, and the band's mix with the loop level, the player's own backing loop and take recording. Section tabs sit over the chart, saved jams on the panel's title row. Each instrument row has a Tone button and the Mix box a Band tone button; both open call-outs from `ui/JamToneEditors.*`. Also the practice tools' settings. |
 | `ui/AmpRig.*` | Amp head and cabinet, including Match voicing (`getMatchingCabinet`). |
 
 ## Adding a pedal

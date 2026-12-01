@@ -1,6 +1,7 @@
 #pragma once
 
 #include "JamArranger.h"
+#include "JamTone.h"
 
 #include <array>
 #include <vector>
@@ -26,6 +27,8 @@ struct JamSetup
     std::array<float, numInstruments> levelsDb {};
     std::array<bool, numInstruments> on {};
     float masterDb = -6.0f;
+    float feel = 0.5f;
+    BandTone tone;
 
     // The player's own backing loop, if any.
     juce::String backingLoopPath;

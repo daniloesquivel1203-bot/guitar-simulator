@@ -24,6 +24,10 @@ public:
     ~SoundFont();
 
     tsf* get() const noexcept                       { return font; }
+
+    /** The player for one instrument. Each instrument has its own, sharing the
+        samples, so each can be shaped with its own tone controls. */
+    tsf* get (Instrument i) const noexcept          { return parts[(size_t) i]; }
     const juce::File& getFile() const noexcept      { return file; }
 
     /** True when the channel's current sound is from the percussion bank. */
@@ -36,6 +40,7 @@ private:
     SoundFont() = default;
 
     tsf* font = nullptr;
+    std::array<tsf*, numInstruments> parts {};
     juce::File file;
 };
 
@@ -52,13 +57,19 @@ public:
     void use (SoundFont* font, const Arrangement* style) noexcept;
     void chooseSounds (const Arrangement&) noexcept;
 
+    /** A sound chosen by the player for an instrument, overriding the style's:
+        a General MIDI program (for the drums, a kit number), or -1 for the
+        style's own. Takes effect at the next chooseSounds(). */
+    void setSoundOverride (Instrument i, int program) noexcept   { overrides[(size_t) i] = program; }
+
     bool isActive() const noexcept   { return font != nullptr; }
 
     void play (const NoteEvent&, int lengthSamples) noexcept;
     void stopAll() noexcept;
 
-    /** Adds the band to `left` and `right`. `gains` are per instrument, linear. */
-    void render (float* left, float* right, int numSamples, const std::array<float, numInstruments>& gains) noexcept;
+    /** Adds each instrument to its own pair of buffers. `gains` are per instrument, linear. */
+    void render (const std::array<float*, numInstruments>& lefts, const std::array<float*, numInstruments>& rights,
+                 int numSamples, const std::array<float, numInstruments>& gains) noexcept;
 
 private:
     struct Scheduled
@@ -86,6 +97,7 @@ private:
     // belongs to, so a note played again before the last one ended keeps sounding.
     std::array<std::array<int, 128>, 16> playingId {};
     int nextId = 1;
+    std::array<int, numInstruments> overrides { -1, -1, -1, -1, -1 };
     std::array<float, maxChunk * 2> interleaved {};
 };
 }

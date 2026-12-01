@@ -1,4 +1,5 @@
 #include "JamPanel.h"
+#include "JamToneEditors.h"
 
 #include "Dialogs.h"
 #include "Theme.h"
@@ -43,6 +44,8 @@ struct SectionTab final : public juce::TextButton
 
 const juce::StringArray sectionNames { "Verse", "Chorus", "Bridge", "Solo", "Intro", "Outro" };
 const char* const countInKey = "jam.countIn";
+const char* const feelKey = "jam.feel";
+const std::array<float, 4> feelAmounts { 0.0f, 0.25f, 0.5f, 0.9f };
 const char* const masterKey = "jam.masterDb";
 const char* const lockKey = "jam.loopLock";
 const char* const loopBarsKey = "jam.loopBars";
@@ -127,6 +130,8 @@ void JamPanel::applySettings (AudioEngine& engine)
 
     if (settings.containsKey (masterKey))
         track.setMasterDb ((float) settings.getDoubleValue (masterKey));
+
+    jamtone::load (track, settings);
 
     // The band's sound: a SoundFont chosen before, or the first one in the
     // SoundFonts folder, or the built-in instruments.
@@ -214,6 +219,22 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     countIn.setTooltip ("Clicks four beats before the band comes in, so you can get ready.");
     countIn.onClick = [this] { engine.getSettings().setValue (countInKey, countIn.getToggleState()); };
     addAndMakeVisible (countIn);
+
+    feelBox.addItem ("On the grid", 1);
+    feelBox.addItem ("Tight", 2);
+    feelBox.addItem ("Natural", 3);
+    feelBox.addItem ("Loose", 4);
+    feelBox.setTooltip ("How the band plays together. Natural sits each player a little behind the beat with "
+                        "every hit a bit different, like real players; Loose more so; On the grid is exact.");
+    track.setFeel ((float) settings.getDoubleValue (feelKey, 0.5));
+    showFeel();
+    feelBox.onChange = [this]
+    {
+        const auto amount = feelAmounts[(size_t) juce::jlimit (0, 3, feelBox.getSelectedId() - 1)];
+        track.setFeel (amount);
+        engine.getSettings().setValue (feelKey, amount);
+    };
+    addAndMakeVisible (feelBox);
 
     bpm.setSliderStyle (juce::Slider::LinearHorizontal);
     bpm.setTextBoxStyle (juce::Slider::TextBoxRight, false, 72, 22);
@@ -325,7 +346,17 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
             engine.getSettings().setValue (levelKey (i), partLevels[(size_t) i].getValue());
         };
         addAndMakeVisible (level);
+
+        auto& tone = toneButtons[(size_t) i];
+        tone.setButtonText ("Tone");
+        tone.setTooltip ("The " + instrumentName (instrument).toLowerCase() + "'s sound, bass, treble and room.");
+        tone.onClick = [this, i] { showTone (toneButtons[(size_t) i], i); };
+        addAndMakeVisible (tone);
     }
+
+    bandToneButton.setTooltip ("The whole band's sound: the room's size and reverb, warmth and brightness.");
+    bandToneButton.onClick = [this] { showTone (bandToneButton, -1); };
+    addAndMakeVisible (bandToneButton);
 
     styleCaption (masterLabel);
     addAndMakeVisible (masterLabel);
@@ -628,6 +659,32 @@ void JamPanel::refreshSoundBox()
 
     const auto index = soundFiles.indexOf (current);
     soundBox.setSelectedId (index >= 0 ? index + 2 : 1, juce::dontSendNotification);
+}
+
+void JamPanel::showTone (juce::Component& anchor, int instrument)
+{
+    const auto onChange = [this] { jamtone::save (track, engine.getSettings()); };
+    std::unique_ptr<juce::Component> editor;
+
+    if (instrument < 0)
+        editor = std::make_unique<jamtone::BandEditor> (track, onChange);
+    else
+        editor = std::make_unique<jamtone::PartEditor> (track, (Instrument) instrument, onChange);
+
+    juce::CallOutBox::launchAsynchronously (std::move (editor), anchor.getScreenBounds(), nullptr);
+}
+
+void JamPanel::showFeel()
+{
+    // The nearest of the choices to the stored amount.
+    const auto amount = track.getFeel();
+    int best = 0;
+
+    for (int i = 1; i < (int) feelAmounts.size(); ++i)
+        if (std::abs (feelAmounts[(size_t) i] - amount) < std::abs (feelAmounts[(size_t) best] - amount))
+            best = i;
+
+    feelBox.setSelectedId (best + 1, juce::dontSendNotification);
 }
 
 void JamPanel::chooseBackingLoop()
@@ -1469,6 +1526,8 @@ jam::JamSetup JamPanel::captureSetup() const
 
     setup.bpm = engine.getPractice().getMetronome().getBpm();
     setup.countIn = countIn.getToggleState();
+    setup.feel = track.getFeel();
+    setup.tone = track.getTone();
     setup.masterDb = track.getMasterDb();
 
     if (const auto* loop = track.getBackingLoop())
@@ -1523,6 +1582,11 @@ void JamPanel::applySetup (const jam::JamSetup& setup)
     refreshBackingLoop();
     setTempo (engine, setup.bpm);
     countIn.setToggleState (setup.countIn, juce::dontSendNotification);
+    track.setFeel (setup.feel);
+    track.setTone (setup.tone);
+    jamtone::save (track, settings);
+    settings.setValue (feelKey, setup.feel);
+    showFeel();
     settings.setValue (countInKey, setup.countIn);
 
     track.setMasterDb (setup.masterDb);
@@ -1937,7 +2001,11 @@ void JamPanel::resized()
         area.removeFromTop (gap);
         bpm.setBounds (area.removeFromTop (rowHeight));
         area.removeFromTop (4);
-        countIn.setBounds (area.removeFromTop (rowHeight - 4));
+        {
+            auto countRow = area.removeFromTop (rowHeight - 4);
+            feelBox.setBounds (countRow.removeFromRight (juce::jmax (90, countRow.getWidth() / 2)).withSizeKeepingCentre (juce::jmax (90, countRow.getWidth() / 2), rowHeight - 4));
+            countIn.setBounds (countRow);
+        }
         area.removeFromTop (gap);
 
         // Each choice has its caption above it, so the boxes get the full width.
@@ -2000,8 +2068,9 @@ void JamPanel::resized()
         chart.setBounds (area);
     }
 
-    // Mix, with take recording at the bottom.
+    // Mix, with take recording at the bottom, and the band's tone by its title.
     {
+        bandToneButton.setBounds (mixArea.reduced (12).removeFromTop (20).removeFromRight (84).translated (0, -3));
         auto area = inner (mixArea);
         auto soundRow = area.removeFromTop (rowHeight - 2);
         soundLabel.setBounds (soundRow.removeFromLeft (48));
@@ -2010,7 +2079,9 @@ void JamPanel::resized()
 
         for (int i = 0; i < numInstruments; ++i)
         {
-            partButtons[(size_t) i].setBounds (area.removeFromTop (rowHeight - 6));
+            auto toggleRow = area.removeFromTop (rowHeight - 6);
+            toneButtons[(size_t) i].setBounds (toggleRow.removeFromRight (46).reduced (0, 1));
+            partButtons[(size_t) i].setBounds (toggleRow);
             partLevels[(size_t) i].setBounds (area.removeFromTop (rowHeight - 6));
             area.removeFromTop (2);
         }
