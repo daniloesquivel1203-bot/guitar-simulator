@@ -154,6 +154,13 @@ something is still on.
   chord's notes, the next chord, and scales that fit the key.
 - **Mix:** drums, bass, rhythm guitar, piano and organ each have an on/off
   switch and a level, and **Band** sets the whole band against your guitar.
+- **Tone:** each instrument's **Tone** button opens its sound (for example
+  a clean, crunch or distorted guitar, a finger, pick or upright bass, an
+  electric piano, or a jazz or brush drum kit), bass, treble and how much of
+  it goes into the room. **Band tone**, by the Mix title, sets the room's
+  size and reverb and the whole band's warmth and brightness. Every sound
+  choice plays with a SoundFont; with the built-in sounds only the guitar's
+  drive and the upright bass change. Tone is saved with saved jams.
 - **My loop:** under the mix, **Add a WAV loop...** puts a recording of your
   own (a drum loop, a percussion groove, a synth pad) into the band. It
   should start on beat 1. The app guesses how many bars it holds (change it

@@ -37,6 +37,18 @@ int channelFor (Instrument instrument)
     return 0;
 }
 
+Instrument instrumentOnChannel (int channel)
+{
+    switch (channel)
+    {
+        case drumChannel: return Instrument::drums;
+        case 1:  return Instrument::guitar;
+        case 2:  return Instrument::keys;
+        case 3:  return Instrument::organ;
+        default: return Instrument::bass;
+    }
+}
+
 /** General MIDI drum notes for the kit's pieces. */
 int drumNote (Drum drum)
 {
@@ -104,29 +116,51 @@ std::unique_ptr<SoundFont> SoundFont::load (const juce::File& file, juce::String
         return nullptr;
     }
 
-    // Everything that can allocate memory happens here, before the audio thread sees it.
-    tsf_set_output (font, TSF_STEREO_INTERLEAVED, 48000, 0.0f);
-    tsf_set_max_voices (font, maxVoices);
-
-    for (int channel = 0; channel < 16; ++channel)
-        tsf_channel_set_presetnumber (font, channel, 0, channel == drumChannel ? 1 : 0);
-
     std::unique_ptr<SoundFont> result (new SoundFont());
     result->font = font;
     result->file = file;
+
+    // One player per instrument, sharing the samples. Copies are taken before
+    // the original gets voices, as tsf_copy() expects.
+    for (auto& part : result->parts)
+    {
+        part = tsf_copy (font);
+
+        if (part == nullptr)
+        {
+            error = "Not enough memory for \"" + file.getFileName() + "\".";
+            return nullptr;
+        }
+    }
+
+    // Everything that can allocate memory happens here, before the audio thread sees it.
+    for (auto* f : result->parts)
+    {
+        tsf_set_output (f, TSF_STEREO_INTERLEAVED, 48000, 0.0f);
+        tsf_set_max_voices (f, maxVoices);
+
+        for (int channel = 0; channel < 16; ++channel)
+            tsf_channel_set_presetnumber (f, channel, 0, channel == drumChannel ? 1 : 0);
+    }
+
     return result;
 }
 
 SoundFont::~SoundFont()
 {
+    for (auto* part : parts)
+        if (part != nullptr)
+            tsf_close (part);
+
     if (font != nullptr)
         tsf_close (font);
 }
 
 bool SoundFont::channelPlaysDrumKit (int channel) const noexcept
 {
-    const auto index = tsf_channel_get_preset_index (font, channel);
-    return index >= 0 && index < font->presetNum && font->presets[index].bank >= 128;
+    auto* f = parts[(size_t) instrumentOnChannel (channel)];
+    const auto index = tsf_channel_get_preset_index (f, channel);
+    return index >= 0 && index < f->presetNum && f->presets[index].bank >= 128;
 }
 
 juce::File SoundFont::getDefaultFolder()
@@ -144,30 +178,33 @@ void SoundFontBand::prepare (double newSampleRate)
 
     if (font != nullptr)
     {
-        tsf_set_output (font->get(), TSF_STEREO_INTERLEAVED, (int) sampleRate, 0.0f);
-        silence (font->get());
+        for (int i = 0; i < numInstruments; ++i)
+        {
+            tsf_set_output (font->get ((Instrument) i), TSF_STEREO_INTERLEAVED, (int) sampleRate, 0.0f);
+            silence (font->get ((Instrument) i));
+        }
     }
 }
 
 void SoundFontBand::use (SoundFont* newFont, const Arrangement* arrangement) noexcept
 {
-    if (font != nullptr)
-        silence (font->get());
-
+    stopAll();
     font = newFont;
     numScheduled = 0;
 
     if (font == nullptr)
         return;
 
-    tsf_set_output (font->get(), TSF_STEREO_INTERLEAVED, (int) sampleRate, 0.0f);
-    silence (font->get());
+    for (int i = 0; i < numInstruments; ++i)
+    {
+        auto* f = font->get ((Instrument) i);
+        tsf_set_output (f, TSF_STEREO_INTERLEAVED, (int) sampleRate, 0.0f);
+        silence (f);
+        tsf_channel_set_pan (f, channelFor ((Instrument) i), pans[(size_t) i]);
+    }
 
     // The standard drum kit (bank 128) on the drum channel.
-    tsf_channel_set_presetnumber (font->get(), drumChannel, 0, 1);
-
-    for (int i = 0; i < numInstruments; ++i)
-        tsf_channel_set_pan (font->get(), channelFor ((Instrument) i), pans[(size_t) i]);
+    tsf_channel_set_presetnumber (font->get (Instrument::drums), drumChannel, 0, 1);
 
     if (arrangement != nullptr)
         chooseSounds (*arrangement);
@@ -181,12 +218,26 @@ void SoundFontBand::chooseSounds (const Arrangement& arrangement) noexcept
     const auto pick = [&] (Instrument instrument, int fallback)
     {
         const auto chosen = arrangement.programs[(size_t) instrument];
-        const auto program = juce::isPositiveAndBelow (chosen, 128) ? chosen : fallback;
+        const auto mine = overrides[(size_t) instrument];
+        const auto program = juce::isPositiveAndBelow (mine, 128) ? mine
+                           : juce::isPositiveAndBelow (chosen, 128) ? chosen : fallback;
         const auto channel = channelFor (instrument);
+        auto* f = font->get (instrument);
 
-        if (tsf_channel_get_preset_number (font->get(), channel) != program)
-            tsf_channel_set_presetnumber (font->get(), channel, program, 0);
+        if (tsf_channel_get_preset_number (f, channel) != program
+            && ! tsf_channel_set_presetnumber (f, channel, program, 0))
+            tsf_channel_set_presetnumber (f, channel, fallback, 0);
     };
+
+    // The drum kit: the player's choice, or the standard kit. A kit the
+    // SoundFont doesn't have falls back to the standard one.
+    {
+        auto* f = font->get (Instrument::drums);
+        const auto kit = juce::isPositiveAndBelow (overrides[(size_t) Instrument::drums], 128) ? overrides[(size_t) Instrument::drums] : 0;
+
+        if (tsf_channel_get_preset_number (f, drumChannel) != kit && ! tsf_channel_set_presetnumber (f, drumChannel, kit, 1))
+            tsf_channel_set_presetnumber (f, drumChannel, 0, 1);
+    }
 
     pick (Instrument::bass, arrangement.uprightBass ? 32 : 33);
     pick (Instrument::guitar, arrangement.guitarDrive > 0.8f ? 30 : arrangement.guitarDrive > 0.0f ? 29 : 27);
@@ -199,7 +250,8 @@ void SoundFontBand::stopAll() noexcept
     numScheduled = 0;
 
     if (font != nullptr)
-        silence (font->get());
+        for (int i = 0; i < numInstruments; ++i)
+            silence (font->get ((Instrument) i));
 }
 
 void SoundFontBand::schedule (int delay, int channel, int key, float velocity, int id) noexcept
@@ -212,7 +264,7 @@ void SoundFontBand::schedule (int delay, int channel, int key, float velocity, i
 
 void SoundFontBand::startNote (int channel, int key, float velocity, int id) noexcept
 {
-    auto* f = font->get();
+    auto* f = font->get (instrumentOnChannel (channel));
     tsf_channel_note_off (f, channel, key);
     tsf_channel_note_on (f, channel, key, velocity);
     playingId[(size_t) channel][(size_t) key] = id;
@@ -279,8 +331,6 @@ void SoundFontBand::play (const NoteEvent& e, int lengthSamples) noexcept
 
 void SoundFontBand::runScheduled (int numSamples) noexcept
 {
-    auto* f = font->get();
-
     for (int i = 0; i < numScheduled;)
     {
         auto& s = scheduled[(size_t) i];
@@ -295,33 +345,38 @@ void SoundFontBand::runScheduled (int numSamples) noexcept
         if (s.velocity > 0.0f)
             startNote (s.channel, s.key, s.velocity, s.id);
         else if (playingId[(size_t) s.channel][(size_t) s.key] == s.id)
-            tsf_channel_note_off (f, s.channel, s.key);
+            tsf_channel_note_off (font->get (instrumentOnChannel (s.channel)), s.channel, s.key);
 
         scheduled[(size_t) i] = scheduled[(size_t) --numScheduled];
     }
 }
 
-void SoundFontBand::render (float* left, float* right, int numSamples, const std::array<float, numInstruments>& gains) noexcept
+void SoundFontBand::render (const std::array<float*, numInstruments>& lefts, const std::array<float*, numInstruments>& rights,
+                            int numSamples, const std::array<float, numInstruments>& gains) noexcept
 {
     if (font == nullptr)
         return;
 
-    auto* f = font->get();
-
-    for (int i = 0; i < numInstruments; ++i)
-        tsf_channel_set_volume (f, channelFor ((Instrument) i), gains[(size_t) i] * trims[(size_t) i]);
+    for (int p = 0; p < numInstruments; ++p)
+        tsf_channel_set_volume (font->get ((Instrument) p), channelFor ((Instrument) p), gains[(size_t) p] * trims[(size_t) p]);
 
     for (int offset = 0; offset < numSamples; offset += maxChunk)
     {
         const auto count = juce::jmin (maxChunk, numSamples - offset);
         runScheduled (count);
-        tsf_render_float (f, interleaved.data(), count, 0);
 
-        for (int i = 0; i < count; ++i)
+        for (int p = 0; p < numInstruments; ++p)
         {
-            // SoundFonts play hotter than the built-in band; this keeps the two level.
-            left[offset + i] += interleaved[(size_t) (2 * i)] * outputGain;
-            right[offset + i] += interleaved[(size_t) (2 * i + 1)] * outputGain;
+            tsf_render_float (font->get ((Instrument) p), interleaved.data(), count, 0);
+            auto* left = lefts[(size_t) p] + offset;
+            auto* right = rights[(size_t) p] + offset;
+
+            for (int i = 0; i < count; ++i)
+            {
+                // SoundFonts play hotter than the built-in band; this keeps the two level.
+                left[i] += interleaved[(size_t) (2 * i)] * outputGain;
+                right[i] += interleaved[(size_t) (2 * i + 1)] * outputGain;
+            }
         }
     }
 }

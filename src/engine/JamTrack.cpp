@@ -2,6 +2,8 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "JamTone.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -189,6 +191,10 @@ void JamTrack::swapSoundFont() noexcept
     soundFontBand.stopAll();
     retiredFont.store (currentFont.release());
     currentFont.reset (pendingFont.exchange (nullptr));
+
+    for (int i = 0; i < jam::numInstruments; ++i)
+        soundFontBand.setSoundOverride ((Instrument) i, appliedSounds[(size_t) i]);
+
     soundFontBand.use (currentFont.get(), current.get());
 }
 
@@ -213,15 +219,19 @@ void JamTrack::prepare (double newSampleRate)
     room.setParameters (params);
     room.reset();
 
+    for (auto& eq : partEq)
+        eq.prepare (sampleRate, 180.0f, 3000.0f);
+
+    bandEq.prepare (sampleRate, 220.0f, 5000.0f);
+    appliedRoomSize = -1.0f;
+
     gains.fill (0.0f);
     fade = 1.0f;
     stopping = false;
 
     if (current != nullptr)
     {
-        guitar.setDrive (current->guitarDrive);
-        bass.setUpright (current->uprightBass);
-        organ.setPercussive (current->percussiveOrgan);
+        applySounds();
     }
 }
 
@@ -273,10 +283,7 @@ void JamTrack::swapArrangement() noexcept
     current.reset (fresh);
     playingTag.store (current->tag);
 
-    guitar.setDrive (current->guitarDrive);
-    bass.setUpright (current->uprightBass);
-    organ.setPercussive (current->percussiveOrgan);
-    soundFontBand.chooseSounds (*current);
+    applySounds();
 
     if (running && position >= startBeat)
         seekTo (std::fmod (position, current->lengthBeats));
@@ -562,11 +569,83 @@ bool JamTrack::takeQueued() noexcept
     looping.store (current->loops);
     playingTag.store (current->tag);
 
-    guitar.setDrive (current->guitarDrive);
-    bass.setUpright (current->uprightBass);
-    organ.setPercussive (current->percussiveOrgan);
-    soundFontBand.chooseSounds (*current);
+    applySounds();
     return true;
+}
+
+jam::BandTone JamTrack::getTone() const
+{
+    jam::BandTone tone;
+
+    for (int i = 0; i < jam::numInstruments; ++i)
+    {
+        const auto instrument = (Instrument) i;
+        tone.sounds[(size_t) i] = getSound (instrument);
+        tone.bassDb[(size_t) i] = getBassDb (instrument);
+        tone.trebleDb[(size_t) i] = getTrebleDb (instrument);
+        tone.reverb[(size_t) i] = getReverb (instrument);
+    }
+
+    tone.roomSize = getRoomSize();
+    tone.roomLevel = getRoomLevel();
+    tone.warmthDb = getWarmthDb();
+    tone.brightnessDb = getBrightnessDb();
+    return tone;
+}
+
+void JamTrack::setTone (const jam::BandTone& tone)
+{
+    for (int i = 0; i < jam::numInstruments; ++i)
+    {
+        const auto instrument = (Instrument) i;
+        setSound (instrument, tone.sounds[(size_t) i]);
+        setBassDb (instrument, tone.bassDb[(size_t) i]);
+        setTrebleDb (instrument, tone.trebleDb[(size_t) i]);
+        setReverb (instrument, tone.reverb[(size_t) i]);
+    }
+
+    setRoomSize (tone.roomSize);
+    setRoomLevel (tone.roomLevel);
+    setWarmthDb (tone.warmthDb);
+    setBrightnessDb (tone.brightnessDb);
+}
+
+void JamTrack::applySounds() noexcept
+{
+    // The player's choices of sound, over the style's.
+    for (int i = 0; i < jam::numInstruments; ++i)
+    {
+        appliedSounds[(size_t) i] = sounds[(size_t) i].load (std::memory_order_relaxed);
+        soundFontBand.setSoundOverride ((Instrument) i, appliedSounds[(size_t) i]);
+    }
+
+    if (current == nullptr)
+        return;
+
+    const auto choiceFor = [this] (Instrument i) -> const jam::SoundChoice*
+    {
+        const auto program = appliedSounds[(size_t) i];
+
+        if (program < 0)
+            return nullptr;
+
+        for (const auto& choice : jam::getSoundChoices (i))
+            if (choice.program == program)
+                return &choice;
+
+        return nullptr;
+    };
+
+    const auto* guitarChoice = choiceFor (Instrument::guitar);
+    guitar.setDrive (guitarChoice != nullptr && guitarChoice->drive >= 0.0f ? guitarChoice->drive : current->guitarDrive);
+
+    const auto bassProgram = appliedSounds[(size_t) Instrument::bass];
+    bass.setUpright (bassProgram < 0 ? current->uprightBass : bassProgram == 32);
+
+    const auto organProgram = appliedSounds[(size_t) Instrument::organ];
+    organ.setPercussive (organProgram < 0 ? current->percussiveOrgan : organProgram == 17);
+
+    soundFontBand.chooseSounds (*current);
 }
 
 void JamTrack::renderChunk (float* left, float* right, int numSamples, double samplesPerBeat, int chunkStart) noexcept
@@ -615,6 +694,13 @@ void JamTrack::renderChunk (float* left, float* right, int numSamples, double sa
 
     for (size_t p = 0; p < parts.size(); ++p)
     {
+        std::fill (partLeft[p].begin(), partLeft[p].begin() + numSamples, 0.0f);
+        std::fill (partRight[p].begin(), partRight[p].begin() + numSamples, 0.0f);
+    }
+
+    // The built-in instruments, at their levels and places.
+    for (size_t p = 0; p < parts.size(); ++p)
+    {
         const auto target = enabled[p].load (std::memory_order_relaxed)
                                 ? juce::Decibels::decibelsToGain (levelsDb[p].load (std::memory_order_relaxed)) * master
                                 : 0.0f;
@@ -623,95 +709,112 @@ void JamTrack::renderChunk (float* left, float* right, int numSamples, double sa
         const auto fadeStep = (fadeEnd - fade) / (float) numSamples;
         const auto& part = parts[p];
         const auto pan = mix[p].pan;
-        const auto send = mix[p].reverb;
         const auto panLeft = juce::jmin (1.0f, 1.0f - pan);
         const auto panRight = juce::jmin (1.0f, 1.0f + pan);
+        auto* outLeft = partLeft[p].data();
+        auto* outRight = partRight[p].data();
 
         for (int i = 0; i < numSamples; ++i)
         {
             const auto g = (startGain + step * (float) (i + 1)) * (fade + fadeStep * (float) (i + 1));
-            float l, r;
 
             if (p == (size_t) Instrument::drums)
             {
-                l = part[(size_t) i] * g;
-                r = drumRight[(size_t) i] * g;
+                outLeft[i] = part[(size_t) i] * g;
+                outRight[i] = drumRight[(size_t) i] * g;
             }
             else
             {
-                l = part[(size_t) i] * g * panLeft;
-                r = part[(size_t) i] * g * panRight;
-            }
-
-            sendLeft[(size_t) i] += l * send;
-            sendRight[(size_t) i] += r * send;
-
-            if (mono)
-            {
-                left[i] += 0.5f * (l + r);
-            }
-            else
-            {
-                left[i] += l;
-                right[i] += r;
+                outLeft[i] = part[(size_t) i] * g * panLeft;
+                outRight[i] = part[(size_t) i] * g * panRight;
             }
         }
 
         gains[p] = target;
     }
 
-    // A SoundFont band mixes its own instruments, at the same levels.
+    // A SoundFont band plays each instrument into the same places, at the same levels.
     if (soundFontBand.isActive())
     {
         std::array<float, jam::numInstruments> fontGains {};
+        std::array<float*, jam::numInstruments> lefts {}, rights {};
 
         for (size_t p = 0; p < fontGains.size(); ++p)
+        {
             fontGains[p] = gains[p] * fade;
+            lefts[p] = partLeft[p].data();
+            rights[p] = partRight[p].data();
+        }
 
-        std::fill (fontLeft.begin(), fontLeft.begin() + numSamples, 0.0f);
-        std::fill (fontRight.begin(), fontRight.begin() + numSamples, 0.0f);
-        soundFontBand.render (fontLeft.data(), fontRight.data(), numSamples, fontGains);
+        soundFontBand.render (lefts, rights, numSamples, fontGains);
+    }
+
+    // Each instrument's tone, then into the band and the room.
+    const auto roomLevel = reverbAmount.load (std::memory_order_relaxed);
+    std::fill (busLeft.begin(), busLeft.begin() + numSamples, 0.0f);
+    std::fill (busRight.begin(), busRight.begin() + numSamples, 0.0f);
+
+    for (size_t p = 0; p < parts.size(); ++p)
+    {
+        auto* l = partLeft[p].data();
+        auto* r = partRight[p].data();
+        partEq[p].process (l, r, numSamples, bassDb[p].load (std::memory_order_relaxed), trebleDb[p].load (std::memory_order_relaxed));
+        const auto send = mix[p].reverb * partReverb[p].load (std::memory_order_relaxed) * roomLevel;
 
         for (int i = 0; i < numSamples; ++i)
         {
-            const auto l = fontLeft[(size_t) i], r = fontRight[(size_t) i];
-            sendLeft[(size_t) i] += l * 0.12f;
-            sendRight[(size_t) i] += r * 0.12f;
-
-            if (mono)
-            {
-                left[i] += 0.5f * (l + r);
-            }
-            else
-            {
-                left[i] += l;
-                right[i] += r;
-            }
+            busLeft[(size_t) i] += l[i];
+            busRight[(size_t) i] += r[i];
+            sendLeft[(size_t) i] += l[i] * send;
+            sendRight[(size_t) i] += r[i] * send;
         }
     }
-
-    if (running || stopping)
-        renderBackingLoop (left, right, numSamples, running ? loopFrom : 0, samplesPerBeat);
 
     fade = stopping || fadeEnd > 0.0f ? fadeEnd : 1.0f;
 
     if (! stopping && ! running)
         fade = 1.0f;
 
+    // The room: its size can change while playing.
+    if (const auto size = roomSize.load (std::memory_order_relaxed); ! juce::exactlyEqual (size, appliedRoomSize))
+    {
+        juce::Reverb::Parameters params;
+        params.roomSize = juce::jlimit (0.0f, 1.0f, size);
+        params.damping = 0.55f;
+        params.wetLevel = 1.0f;
+        params.dryLevel = 0.0f;
+        params.width = 1.0f;
+        room.setParameters (params);
+        appliedRoomSize = size;
+    }
+
     room.processStereo (sendLeft.data(), sendRight.data(), numSamples);
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        busLeft[(size_t) i] += sendLeft[(size_t) i];
+        busRight[(size_t) i] += sendRight[(size_t) i];
+    }
+
+    // The whole band's warmth and brightness.
+    bandEq.process (busLeft.data(), busRight.data(), numSamples,
+                    warmthDb.load (std::memory_order_relaxed), brightnessDb.load (std::memory_order_relaxed));
 
     for (int i = 0; i < numSamples; ++i)
     {
         if (mono)
         {
-            left[i] += 0.5f * (sendLeft[(size_t) i] + sendRight[(size_t) i]);
+            left[i] += 0.5f * (busLeft[(size_t) i] + busRight[(size_t) i]);
         }
         else
         {
-            left[i] += sendLeft[(size_t) i];
-            right[i] += sendRight[(size_t) i];
+            left[i] += busLeft[(size_t) i];
+            right[i] += busRight[(size_t) i];
         }
     }
+
+    if (running || stopping)
+        renderBackingLoop (left, right, numSamples, running ? loopFrom : 0, samplesPerBeat);
 }
 
 double JamTrack::tempoAt (double beat, double fallback) const noexcept
@@ -731,6 +834,10 @@ void JamTrack::process (float* left, float* right, int numSamples, double bpm) n
     swapArrangement();
     swapSoundFont();
     swapBackingLoop();
+
+    if (soundsChanged.exchange (false))
+        applySounds();
+
     applyRequests();
     barLineOffset = -1;
 

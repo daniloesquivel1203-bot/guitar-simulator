@@ -87,6 +87,7 @@ target_sources(GuitarSimulator
         src/engine/CustomPedalLibrary.cpp
         src/engine/JamArranger.cpp
         src/engine/JamSetup.cpp
+        src/engine/JamTone.cpp
         src/engine/JamSoundFont.cpp
         src/engine/JamSynths.cpp
         src/engine/JamTheory.cpp
@@ -117,6 +118,7 @@ target_sources(GuitarSimulator
         src/ui/PedalLook.cpp
         src/ui/PedalTray.cpp
         src/ui/JamPanel.cpp
+        src/ui/JamToneEditors.cpp
         src/ui/LooperLayersView.cpp
         src/ui/PresetBar.cpp
         src/ui/Theme.cpp
@@ -171,6 +173,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             src/engine/CustomPedalLibrary.cpp
             src/engine/JamArranger.cpp
             src/engine/JamSetup.cpp
+            src/engine/JamTone.cpp
         src/engine/JamSoundFont.cpp
             src/engine/JamSynths.cpp
             src/engine/JamTheory.cpp

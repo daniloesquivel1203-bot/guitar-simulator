@@ -167,6 +167,9 @@ private:
     // Mix
     std::array<juce::ToggleButton, jam::numInstruments> partButtons;
     std::array<juce::Slider, jam::numInstruments> partLevels;
+    std::array<juce::TextButton, jam::numInstruments> toneButtons;
+    juce::TextButton bandToneButton { "Band tone" };
+    void showTone (juce::Component& anchor, int instrument);   // -1 for the whole band
     juce::Label soundLabel { {}, "Sound" };
     juce::ComboBox soundBox;
     juce::Array<juce::File> soundFiles;   // soundBox item -> file, from id 2

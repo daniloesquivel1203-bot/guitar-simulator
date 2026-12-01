@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <functional>
 #include <cmath>
 
 using namespace jam;
@@ -1154,5 +1155,133 @@ TEST_CASE ("piano and organ move to the nearest shape of the next chord")
                 last = &e;
             }
         }
+    }
+}
+
+//==============================================================================
+namespace
+{
+// Energy above and below about 1 kHz, from a one-pole split.
+std::pair<double, double> lowAndHigh (const Render& r)
+{
+    double lowE = 0.0, highE = 0.0, state = 0.0;
+    const auto a = std::exp (-2.0 * juce::MathConstants<double>::pi * 1000.0 / rate);
+
+    for (auto x : r.left)
+    {
+        state = (1.0 - a) * x + a * state;
+        lowE += state * state;
+        highE += (x - state) * (x - state);
+    }
+
+    return { lowE, highE };
+}
+
+Render toneRun (std::function<void (JamTrack&)> setUp, Instrument only = Instrument::drums, double seconds = 4.0)
+{
+    JamTrack track;
+    track.prepare (rate);
+    track.setArrangement (arrangement (Style::rock));
+    track.setFeel (0.0f);
+
+    for (int i = 0; i < numInstruments; ++i)
+        track.setOn ((Instrument) i, (Instrument) i == only);
+
+    setUp (track);
+    track.start (false);
+    return run (track, seconds);
+}
+}
+
+TEST_CASE ("each instrument's bass and treble shape its sound")
+{
+    const auto plain = lowAndHigh (toneRun ([] (JamTrack&) {}));
+    const auto dark = lowAndHigh (toneRun ([] (JamTrack& t) { t.setTrebleDb (Instrument::drums, -12.0f); }));
+    const auto boomy = lowAndHigh (toneRun ([] (JamTrack& t) { t.setBassDb (Instrument::drums, 9.0f); }));
+
+    CHECK (dark.second < plain.second * 0.5);
+    CHECK (std::abs (dark.first - plain.first) < plain.first * 0.5);
+    CHECK (boomy.first > plain.first * 1.5);
+
+    // Another instrument's settings leave the drums alone.
+    const auto other = lowAndHigh (toneRun ([] (JamTrack& t) { t.setTrebleDb (Instrument::bass, -12.0f); }));
+    CHECK (std::abs (other.second - plain.second) < plain.second * 0.01);
+}
+
+TEST_CASE ("the band's warmth, brightness and room change the whole band")
+{
+    const auto plain = lowAndHigh (toneRun ([] (JamTrack&) {}));
+    const auto bright = lowAndHigh (toneRun ([] (JamTrack& t) { t.setBrightnessDb (9.0f); }));
+    const auto warm = lowAndHigh (toneRun ([] (JamTrack& t) { t.setWarmthDb (9.0f); }));
+    CHECK (bright.second > plain.second * 1.5);
+    CHECK (warm.first > plain.first * 1.5);
+
+    // More room: a longer, louder tail once the band stops.
+    const auto tail = [] (float level, float size)
+    {
+        JamTrack track;
+        track.prepare (rate);
+        track.setArrangement (arrangement (Style::rock));
+        track.setRoomLevel (level);
+        track.setRoomSize (size);
+        track.start (false);
+        run (track, 2.0);
+        track.stop();
+        return run (track, 1.5).rms ((size_t) (0.3 * rate), (size_t) (1.5 * rate));
+    };
+
+    const auto dry = tail (0.0f, 0.45f);
+    const auto wet = tail (2.0f, 0.9f);
+    INFO ("dry " << dry << ", wet " << wet);
+    CHECK (wet > dry * 3.0f);
+}
+
+TEST_CASE ("choosing a sound for the built-in guitar and bass")
+{
+    // A distorted guitar is louder in the highs than a clean one at the same level.
+    const auto clean = lowAndHigh (toneRun ([] (JamTrack& t) { t.setSound (Instrument::guitar, 27); }, Instrument::guitar));
+    const auto dist = lowAndHigh (toneRun ([] (JamTrack& t) { t.setSound (Instrument::guitar, 30); }, Instrument::guitar));
+    CHECK (dist.second > clean.second * 1.2);
+
+    for (auto i : { Instrument::drums, Instrument::bass, Instrument::guitar, Instrument::keys, Instrument::organ })
+    {
+        const auto& choices = getSoundChoices (i);
+        REQUIRE (choices.size() >= 2);
+        CHECK (choices.front().program == -1);
+    }
+}
+
+// Needs JAM_TEST_SOUNDFONT.
+TEST_CASE ("a SoundFont band plays the chosen sounds and kits")
+{
+    const auto path = juce::SystemStats::getEnvironmentVariable ("JAM_TEST_SOUNDFONT", {});
+
+    if (path.isEmpty())
+    {
+        SKIP ("JAM_TEST_SOUNDFONT is not set");
+    }
+
+    for (const auto& kit : getSoundChoices (Instrument::drums))
+    {
+        INFO (kit.name);
+        juce::String error;
+        auto font = SoundFont::load (juce::File (path), error);
+        REQUIRE (font != nullptr);
+        const auto* fontPtr = font.get();
+
+        JamTrack track;
+        track.prepare (rate);
+        track.setArrangement (arrangement (Style::rock));
+        track.setSoundFont (std::move (font));
+        track.setSound (Instrument::drums, kit.program);
+        track.setSound (Instrument::guitar, 30);
+        track.setTrebleDb (Instrument::keys, -6.0f);
+        track.start (false);
+
+        const auto r = run (track, 3.0);
+        CHECK (r.finite());
+        CHECK (r.peak() > 0.05f);
+        CHECK (r.peak() < 1.0f);
+        CHECK (fontPtr->channelPlaysDrumKit (9));
     }
 }

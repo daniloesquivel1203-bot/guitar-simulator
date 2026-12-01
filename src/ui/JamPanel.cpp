@@ -1,4 +1,5 @@
 #include "JamPanel.h"
+#include "JamToneEditors.h"
 
 #include "Dialogs.h"
 #include "Theme.h"
@@ -129,6 +130,8 @@ void JamPanel::applySettings (AudioEngine& engine)
 
     if (settings.containsKey (masterKey))
         track.setMasterDb ((float) settings.getDoubleValue (masterKey));
+
+    jamtone::load (track, settings);
 
     // The band's sound: a SoundFont chosen before, or the first one in the
     // SoundFonts folder, or the built-in instruments.
@@ -343,7 +346,17 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
             engine.getSettings().setValue (levelKey (i), partLevels[(size_t) i].getValue());
         };
         addAndMakeVisible (level);
+
+        auto& tone = toneButtons[(size_t) i];
+        tone.setButtonText ("Tone");
+        tone.setTooltip ("The " + instrumentName (instrument).toLowerCase() + "'s sound, bass, treble and room.");
+        tone.onClick = [this, i] { showTone (toneButtons[(size_t) i], i); };
+        addAndMakeVisible (tone);
     }
+
+    bandToneButton.setTooltip ("The whole band's sound: the room's size and reverb, warmth and brightness.");
+    bandToneButton.onClick = [this] { showTone (bandToneButton, -1); };
+    addAndMakeVisible (bandToneButton);
 
     styleCaption (masterLabel);
     addAndMakeVisible (masterLabel);
@@ -646,6 +659,19 @@ void JamPanel::refreshSoundBox()
 
     const auto index = soundFiles.indexOf (current);
     soundBox.setSelectedId (index >= 0 ? index + 2 : 1, juce::dontSendNotification);
+}
+
+void JamPanel::showTone (juce::Component& anchor, int instrument)
+{
+    const auto onChange = [this] { jamtone::save (track, engine.getSettings()); };
+    std::unique_ptr<juce::Component> editor;
+
+    if (instrument < 0)
+        editor = std::make_unique<jamtone::BandEditor> (track, onChange);
+    else
+        editor = std::make_unique<jamtone::PartEditor> (track, (Instrument) instrument, onChange);
+
+    juce::CallOutBox::launchAsynchronously (std::move (editor), anchor.getScreenBounds(), nullptr);
 }
 
 void JamPanel::showFeel()
@@ -1501,6 +1527,7 @@ jam::JamSetup JamPanel::captureSetup() const
     setup.bpm = engine.getPractice().getMetronome().getBpm();
     setup.countIn = countIn.getToggleState();
     setup.feel = track.getFeel();
+    setup.tone = track.getTone();
     setup.masterDb = track.getMasterDb();
 
     if (const auto* loop = track.getBackingLoop())
@@ -1556,6 +1583,8 @@ void JamPanel::applySetup (const jam::JamSetup& setup)
     setTempo (engine, setup.bpm);
     countIn.setToggleState (setup.countIn, juce::dontSendNotification);
     track.setFeel (setup.feel);
+    track.setTone (setup.tone);
+    jamtone::save (track, settings);
     settings.setValue (feelKey, setup.feel);
     showFeel();
     settings.setValue (countInKey, setup.countIn);
@@ -2039,8 +2068,9 @@ void JamPanel::resized()
         chart.setBounds (area);
     }
 
-    // Mix, with take recording at the bottom.
+    // Mix, with take recording at the bottom, and the band's tone by its title.
     {
+        bandToneButton.setBounds (mixArea.reduced (12).removeFromTop (20).removeFromRight (84).translated (0, -3));
         auto area = inner (mixArea);
         auto soundRow = area.removeFromTop (rowHeight - 2);
         soundLabel.setBounds (soundRow.removeFromLeft (48));
@@ -2049,7 +2079,9 @@ void JamPanel::resized()
 
         for (int i = 0; i < numInstruments; ++i)
         {
-            partButtons[(size_t) i].setBounds (area.removeFromTop (rowHeight - 6));
+            auto toggleRow = area.removeFromTop (rowHeight - 6);
+            toneButtons[(size_t) i].setBounds (toggleRow.removeFromRight (46).reduced (0, 1));
+            partButtons[(size_t) i].setBounds (toggleRow);
             partLevels[(size_t) i].setBounds (area.removeFromTop (rowHeight - 6));
             area.removeFromTop (2);
         }
