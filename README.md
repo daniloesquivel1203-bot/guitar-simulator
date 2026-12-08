@@ -208,6 +208,33 @@ something is still on.
   the looper. It keeps playing in other panels; a dot on the Jam button
   shows it.
 
+### Backing tracks
+
+**Backing tracks**, next to **Band** at the top of the Jam panel, plays your
+own backing tracks: whole songs or long recordings from anywhere, in MP3, WAV,
+FLAC, Ogg, Opus or AIFF (and WMA on Windows). M4A/AAC files need converting to
+one of those first.
+
+- **Library:** tracks live in `Documents\Guitar Simulator\Backing Tracks`.
+  **Import...** copies files there, or drop files on the list. Files you put
+  in the folder yourself (sub-folders too) show up by themselves. Click a
+  track to load it, double-click to play it, right-click for more (show in
+  folder, move to the Recycle Bin). **Use as My loop** makes the picked track
+  the band's backing loop instead.
+- **Player:** the waveform shows the whole track. Click it to jump there;
+  drag across a part to loop it (**Loop A-B**, **Set A**, **Set B** and
+  **Clear loop** do the same with buttons). **|<** goes back to the start
+  (of the loop), **-5 s** and **+5 s** skip. Without a loop the track plays
+  once to the end and stops.
+- **Mix:** **Track** sets its level. **Speed** (50 to 150%) slows a hard part
+  down without changing its pitch. **Pitch** moves it up or down in
+  semitones without changing its speed (say -1 to play along in E flat
+  tuning), and **Fine** in cents for recordings a little off A440. Speed,
+  pitch and loop are remembered for each track.
+- The looper and **Record take** work here too (loops are not locked to bars,
+  as a track has none). Starting a track stops the band and the other way
+  round. The track keeps playing in other panels.
+
 ## Build on Windows
 
 ### One-time setup

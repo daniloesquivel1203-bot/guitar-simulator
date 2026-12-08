@@ -65,7 +65,7 @@ std::unique_ptr<jam::BackingLoop> jam::BackingLoop::load (const juce::File& file
 
     if (reader == nullptr)
     {
-        error = "It isn't a WAV, AIFF or FLAC file this can read.";
+        error = "It isn't an audio file this can read (MP3, WAV, FLAC, Ogg or AIFF).";
         return nullptr;
     }
 
