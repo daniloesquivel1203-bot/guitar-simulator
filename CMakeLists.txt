@@ -39,6 +39,21 @@ FetchContent_Declare(TinySoundFont
     SOURCE_SUBDIR  none)
 FetchContent_MakeAvailable(TinySoundFont)
 
+# Signalsmith Stretch changes the speed and pitch of backing tracks
+# independently. MIT licensed, header only, with its FFT library.
+FetchContent_Declare(SignalsmithStretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG        1.4.0
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  none)
+FetchContent_Declare(SignalsmithLinear
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+    GIT_TAG        0.6.4
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  none)
+FetchContent_MakeAvailable(SignalsmithStretch SignalsmithLinear)
+set(STRETCH_INCLUDES "${signalsmithstretch_SOURCE_DIR}/include" "${signalsmithlinear_SOURCE_DIR}/include")
+
 file(GLOB NAM_SOURCES
     "${neuralampmodelercore_SOURCE_DIR}/NAM/*.cpp"
     "${neuralampmodelercore_SOURCE_DIR}/NAM/*/*.cpp")
@@ -83,6 +98,7 @@ target_sources(GuitarSimulator
         src/engine/AmpCapture.cpp
         src/engine/AmpModel.cpp
         src/engine/AudioEngine.cpp
+        src/engine/BackingTrack.cpp
         src/engine/Cabinet.cpp
         src/engine/CustomPedalLibrary.cpp
         src/engine/JamArranger.cpp
@@ -116,6 +132,7 @@ target_sources(GuitarSimulator
         src/engine/effects/TimeEffects.cpp
         src/ui/AmpRig.cpp
         src/ui/AudioSettingsPanel.cpp
+        src/ui/BackingTracksView.cpp
         src/ui/BlockEditorParts.cpp
         src/ui/CustomPedalPanel.cpp
         src/ui/PatchPanel.cpp
@@ -132,12 +149,16 @@ target_sources(GuitarSimulator
         src/ui/TunerPanel.cpp)
 
 target_include_directories(GuitarSimulator PRIVATE src)
-target_include_directories(GuitarSimulator SYSTEM PRIVATE "${tinysoundfont_SOURCE_DIR}")
+target_include_directories(GuitarSimulator SYSTEM PRIVATE "${tinysoundfont_SOURCE_DIR}" ${STRETCH_INCLUDES})
 
 target_compile_definitions(GuitarSimulator
     PRIVATE
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
+        # Backing tracks: MP3 (JUCE's own decoder) as well as WAV, AIFF, FLAC
+        # and Ogg; on Windows also WMA through Windows Media.
+        JUCE_USE_MP3AUDIOFORMAT=1
+        JUCE_USE_WINDOWS_MEDIA_FORMAT=1
         # ASIO gives the lowest latency on Windows. JUCE bundles the ASIO headers,
         # so no separate SDK download is needed. Ignored on other platforms.
         JUCE_ASIO=1
@@ -175,6 +196,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
         PRIVATE
             src/engine/AmpCapture.cpp
             src/engine/AmpModel.cpp
+            src/engine/BackingTrack.cpp
             src/engine/Cabinet.cpp
             src/engine/CustomPedalLibrary.cpp
             src/engine/JamArranger.cpp
@@ -210,6 +232,7 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             src/engine/effects/TimeEffects.cpp
             tests/AmpCaptureTests.cpp
             tests/AmpModelTests.cpp
+            tests/BackingTrackTests.cpp
             tests/ComfortTests.cpp
             tests/CabinetTests.cpp
             tests/CustomPedalTests.cpp
@@ -231,12 +254,13 @@ if(GUITAR_SIMULATOR_BUILD_TESTS)
             tests/TestSignals.h)
 
     target_include_directories(GuitarSimulatorTests PRIVATE src)
-    target_include_directories(GuitarSimulatorTests SYSTEM PRIVATE "${tinysoundfont_SOURCE_DIR}")
+    target_include_directories(GuitarSimulatorTests SYSTEM PRIVATE "${tinysoundfont_SOURCE_DIR}" ${STRETCH_INCLUDES})
 
     target_compile_definitions(GuitarSimulatorTests
         PRIVATE
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
+            JUCE_USE_MP3AUDIOFORMAT=1
             # Example captures that come with NeuralAmpModelerCore, used by the capture tests.
             NAM_EXAMPLE_MODELS_DIR="${neuralampmodelercore_SOURCE_DIR}/example_models")
 

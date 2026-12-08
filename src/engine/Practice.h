@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BackingTrack.h"
 #include "JamTrack.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -337,9 +338,10 @@ private:
     std::vector<float> silence = std::vector<float> (512, 0.0f);
 };
 
-/** The practice tools: metronome, looper, jam track and take recorder, applied
-    to the output of the signal chain. The looper hears only the processed
-    guitar. The recorder hears that, the loop and the jam track. The metronome
+/** The practice tools: metronome, looper, jam track, backing track and take
+    recorder, applied to the output of the signal chain. The looper hears only
+    the processed guitar. The recorder hears that, the loop, the jam track and
+    the backing track. The metronome
     is only heard, never recorded or looped. */
 class PracticeTools
 {
@@ -350,6 +352,7 @@ public:
     Looper& getLooper() noexcept             { return looper; }
     TakeRecorder& getRecorder() noexcept     { return recorder; }
     JamTrack& getJamTrack() noexcept         { return jamTrack; }
+    BackingTrackPlayer& getBackingTrack() noexcept   { return backingTrack; }
 
     /** Message thread: the looper's main button. While the band plays and
         loops are locked to it, recording starts on the next bar line and the
@@ -398,6 +401,7 @@ private:
     Looper looper;
     TakeRecorder recorder;
     JamTrack jamTrack;
+    BackingTrackPlayer backingTrack;
 
     void runLooper (float* left, float* right, int numSamples) noexcept;
 

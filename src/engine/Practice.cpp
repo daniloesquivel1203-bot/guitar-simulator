@@ -953,6 +953,7 @@ void PracticeTools::prepare (double sampleRate, int maxBlockSize)
     looper.prepare (sampleRate);
     recorder.prepare (sampleRate, maxBlockSize);
     jamTrack.prepare (sampleRate);
+    backingTrack.prepare (sampleRate);
     band.setSize (2, juce::jmax (1, maxBlockSize), false, false, true);
     pressQueued.store (false);
     overdubQueued.store (false);
@@ -1146,6 +1147,7 @@ void PracticeTools::process (const float* dry, float* left, float* right, int nu
     juce::FloatVectorOperations::clear (bandLeft, numSamples);
     juce::FloatVectorOperations::clear (bandRight, numSamples);
     jamTrack.process (bandLeft, bandRight, numSamples, metronome.getBpm());
+    backingTrack.process (bandLeft, bandRight, numSamples);
 
     runLooper (left, right, numSamples);
 

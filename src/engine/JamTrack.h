@@ -28,7 +28,7 @@ struct BackingLoop
     /** The number of bars that makes the recording closest to `bpm`. */
     static int barsNear (double seconds, double bpm) noexcept;
 
-    /** Reads a WAV, AIFF or FLAC file. Returns null and fills `error` if it can't. */
+    /** Reads an MP3, WAV, AIFF, FLAC or Ogg file. Returns null and fills `error` if it can't. */
     static std::unique_ptr<BackingLoop> load (const juce::File&, juce::String& error);
 
     static constexpr double maxSeconds = 300.0;

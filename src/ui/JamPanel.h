@@ -2,6 +2,7 @@
 
 #include "../engine/AudioEngine.h"
 #include "../engine/JamSetup.h"
+#include "BackingTracksView.h"
 #include "LooperLayersView.h"
 #include "TonePanels.h"
 
@@ -179,10 +180,10 @@ private:
     juce::Label loopLevelLabel { {}, "Loops" };
     juce::Slider loopLevel;
 
-    // The player's own backing loop (a WAV), part of the band
+    // The player's own backing loop (an audio file), part of the band
     juce::ToggleButton backingLoopButton { "My loop" };
     juce::Slider backingLoopLevel;
-    juce::TextButton backingLoopFile { "Add a WAV loop..." };
+    juce::TextButton backingLoopFile { "Add a loop..." };
     juce::ComboBox backingLoopBars;
     juce::TextButton removeBackingLoop { "x" };
     void chooseBackingLoop();
@@ -212,6 +213,16 @@ private:
     juce::TextButton recordButton { "Record take" };
     juce::Label recordTime;
     juce::TextButton openFolderButton { "Open folder" };
+
+    // Band or Backing tracks: the panel shows one or the other. The loops and
+    // take recording are shared by both.
+    juce::TextButton bandViewButton { "Band" }, tracksViewButton { "Backing tracks" };
+    bool showingTracks = false;
+    std::unique_ptr<BackingTracksView> tracksView;
+    juce::Rectangle<int> libraryArea, playerArea;
+    void showView (bool tracks);
+    void layoutTracks();
+    void stopBand();
 
     std::vector<int> presetIndexes;   // progression box item -> getProgressionPresets() index
     int shownSlot = -2;

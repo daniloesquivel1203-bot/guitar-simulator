@@ -19,6 +19,7 @@ const char* const backingLoopFileKey = "jam.backingLoopFile";
 const char* const backingLoopBarsKey = "jam.backingLoopBars";
 const char* const backingLoopDbKey = "jam.backingLoopDb";
 const char* const backingLoopOnKey = "jam.backingLoopOn";
+const char* const viewKey = "jam.view";
 constexpr int saveJamAsId = 1000;
 constexpr int deleteJamId = 1001;
 constexpr int openJamsFolderId = 1002;
@@ -157,6 +158,7 @@ void JamPanel::applySettings (AudioEngine& engine)
     metronome.setVolumeDb ((float) settings.getDoubleValue (clickVolumeKey, -12.0));
     metronome.setAccentFirstBeat (settings.getBoolValue (accentKey, true));
     engine.getPractice().getLooper().setLevelDb ((float) settings.getDoubleValue (loopLevelKey, 0.0));
+    BackingTracksView::applySettings (engine);
 }
 
 void JamPanel::setTempo (AudioEngine& engine, double newBpm)
@@ -179,6 +181,7 @@ bool JamPanel::isAnythingRunning (AudioEngine& engine)
     const auto loopState = tools.getLooper().getState();
 
     return isBusy (engine)
+           || tools.getBackingTrack().isPlaying()
            || tools.getMetronome().isRunning()
            || tools.getRecorder().isRecording()
            || loopState == Looper::State::recording
@@ -200,13 +203,12 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     {
         if (track.isPlaying())
         {
-            track.stop();
-            track.cancelQueued();
-            queuedSection = -1;
-            engine.getPractice().cancelLooperWaitForBand();
+            stopBand();
         }
         else
         {
+            // The band and a backing track don't play together.
+            engine.getPractice().getBackingTrack().pause();
             rebuild();
             track.start (countIn.getToggleState());
         }
@@ -392,7 +394,7 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     };
     addAndMakeVisible (backingLoopLevel);
 
-    backingLoopFile.setTooltip ("Choose a WAV (or AIFF or FLAC) loop that starts on beat 1. It repeats with the band, "
+    backingLoopFile.setTooltip ("Choose a loop (MP3, WAV, FLAC, Ogg or AIFF) that starts on beat 1. It repeats with the band, "
                                 "and the tempo is set so it plays at its own speed. Turn the band's drums off to "
                                 "use your own drum loop instead.");
     backingLoopFile.onClick = [this] { chooseBackingLoop(); };
@@ -606,12 +608,63 @@ JamPanel::JamPanel (AudioEngine& engineToUse)
     };
     addAndMakeVisible (openFolderButton);
 
+    // Band or Backing tracks
+    for (auto* b : { &bandViewButton, &tracksViewButton })
+    {
+        b->setClickingTogglesState (false);
+        b->setColour (juce::TextButton::buttonOnColourId, Theme::accent.darker (0.2f));
+        addAndMakeVisible (*b);
+    }
+
+    bandViewButton.setTooltip ("The backing band: pick a style, key and chords.");
+    bandViewButton.onClick = [this] { showView (false); };
+    tracksViewButton.setTooltip ("Your own backing tracks (MP3, WAV...): a library to import them into, and a player "
+                                 "with loops, speed and pitch.");
+    tracksViewButton.onClick = [this] { showView (true); };
+
+    tracksView = std::make_unique<BackingTracksView> (*this, engine);
+    tracksView->onPlay = [this]
+    {
+        if (track.isPlaying())
+            stopBand();
+    };
+    tracksView->onUseAsLoop = [this] (const juce::File& file)
+    {
+        if (useBackingLoop (file, 0, true))
+            showView (false);
+    };
+
     refreshLooper();
     refreshRecorder();
+    showView (settings.getValue (viewKey) == "tracks");
     startTimerHz (30);
 }
 
 JamPanel::~JamPanel() = default;
+
+void JamPanel::stopBand()
+{
+    track.stop();
+    track.cancelQueued();
+    queuedSection = -1;
+    engine.getPractice().cancelLooperWaitForBand();
+    refreshTransport();
+}
+
+void JamPanel::showView (bool tracks)
+{
+    showingTracks = tracks;
+    engine.getSettings().setValue (viewKey, tracks ? "tracks" : "band");
+    bandViewButton.setToggleState (! tracks, juce::dontSendNotification);
+    tracksViewButton.setToggleState (tracks, juce::dontSendNotification);
+    tracksView->setVisible (tracks);
+
+    // A backing track has no bar lines for loops to lock to.
+    engine.getPractice().setLoopsLockedToBand (! tracks && lockLoop.getToggleState());
+
+    resized();
+    repaint();
+}
 
 juce::String JamPanel::useSoundFont (AudioEngine& engine, const juce::File& file)
 {
@@ -692,7 +745,7 @@ void JamPanel::chooseBackingLoop()
     const auto* loop = track.getBackingLoop();
     const auto start = loop != nullptr ? loop->file : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
 
-    chooser = std::make_unique<juce::FileChooser> ("Choose a loop to play with the band", start, "*.wav;*.aif;*.aiff;*.flac");
+    chooser = std::make_unique<juce::FileChooser> ("Choose a loop to play with the band", start, backing::getFilePatterns());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [safe = juce::Component::SafePointer<JamPanel> (this)] (const juce::FileChooser& c)
                           {
@@ -751,11 +804,11 @@ void JamPanel::refreshBackingLoop()
     const auto* loop = track.getBackingLoop();
     const bool has = loop != nullptr;
 
-    backingLoopFile.setButtonText (has ? loop->file.getFileNameWithoutExtension() : "Add a WAV loop...");
+    backingLoopFile.setButtonText (has ? loop->file.getFileNameWithoutExtension() : "Add a loop...");
     backingLoopFile.setTooltip (has ? loop->file.getFullPathName() + "\n" + juce::String (loop->getSeconds(), 2)
                                           + " s, plays at its own speed at " + juce::String (loop->naturalBpm(), 1)
                                           + " BPM. Click to choose another."
-                                    : "Choose a WAV (or AIFF or FLAC) loop that starts on beat 1. It repeats with the band, "
+                                    : "Choose a loop (MP3, WAV, FLAC, Ogg or AIFF) that starts on beat 1. It repeats with the band, "
                                       "and the tempo is set so it plays at its own speed. Turn the band's drums off to "
                                       "use your own drum loop instead.");
     backingLoopBars.setVisible (has);
@@ -1956,6 +2009,18 @@ void JamPanel::resized()
         saveJamButton.setBounds (titleRow.removeFromRight (64));
         titleRow.removeFromRight (6);
         jamsBox.setBounds (titleRow.removeFromRight (juce::jmin (260, titleRow.getWidth() / 3)));
+
+        // Band or Backing tracks, after the panel's title.
+        auto views = getLocalBounds().reduced (14).removeFromTop (28).withTrimmedTop (2).withTrimmedLeft (130);
+        bandViewButton.setBounds (views.removeFromLeft (70));
+        views.removeFromLeft (4);
+        tracksViewButton.setBounds (views.removeFromLeft (130));
+    }
+
+    if (showingTracks)
+    {
+        layoutTracks();
+        return;
     }
 
     const auto sideWidth = (content.getWidth() - 2 * 16) * 26 / 100;
@@ -2129,6 +2194,54 @@ void JamPanel::resized()
     layoutLoopStrip();
 }
 
+void JamPanel::layoutTracks()
+{
+    // Everything that belongs to the band is put out of sight.
+    {
+        std::vector<juce::Component*> keep { &bandViewButton, &tracksViewButton, &loopButton, &overdubButton, &stopLoopButton,
+                                             &undoLoopButton, &clearLoopButton, &loopStatus, &layersView, &loopLevelLabel,
+                                             &loopLevel, &recordButton, &recordTime, &openFolderButton };
+
+        for (auto* child : getChildren())
+            if (std::find (keep.begin(), keep.end(), child) == keep.end())
+                child->setBounds ({});
+    }
+
+    auto content = getContentArea();
+    const auto sideWidth = (content.getWidth() - 2 * 16) * 26 / 100;
+
+    libraryArea = content.removeFromLeft (sideWidth);
+    content.removeFromLeft (16);
+    mixArea = content.removeFromRight (sideWidth);
+    content.removeFromRight (16);
+    loopArea = content.removeFromBottom (juce::jlimit (180, 300, content.getHeight() * 40 / 100));
+    content.removeFromBottom (12);
+    playerArea = content;
+
+    const auto inner = [] (juce::Rectangle<int> column) { return column.reduced (12).withTrimmedTop (22); };
+
+    auto mix = inner (mixArea);
+    auto trackMix = mix.removeFromTop (180);
+    tracksView->layout (inner (libraryArea), inner (playerArea), trackMix);
+
+    {
+        auto row = mix.removeFromTop (rowHeight - 4);
+        loopLevelLabel.setBounds (row.removeFromLeft (48));
+        loopLevel.setBounds (row);
+    }
+
+    auto folderRow = mix.removeFromBottom (24);
+    openFolderButton.setBounds (folderRow);
+    mix.removeFromBottom (4);
+    recordArea = mix.removeFromBottom (30);
+    auto record = recordArea;
+    recordTime.setBounds (record.removeFromRight (58));
+    record.removeFromRight (4);
+    recordButton.setBounds (record);
+
+    layoutLoopStrip();
+}
+
 void JamPanel::layoutLoopStrip()
 {
     auto area = loopArea.reduced (12).withTrimmedTop (22);
@@ -2146,11 +2259,20 @@ void JamPanel::layoutLoopStrip()
         top.removeFromLeft (gap);
     }
 
-    area.removeFromTop (6);
-    auto settings = area.removeFromTop (26);
-    lockLoop.setBounds (settings.removeFromLeft (120));
-    settings.removeFromLeft (gap);
-    loopBars.setBounds (settings.removeFromLeft (juce::jmin (170, settings.getWidth() / 2)));
+    if (showingTracks)
+    {
+        // No bars to lock to with a backing track.
+        lockLoop.setBounds ({});
+        loopBars.setBounds ({});
+    }
+    else
+    {
+        area.removeFromTop (6);
+        auto settings = area.removeFromTop (26);
+        lockLoop.setBounds (settings.removeFromLeft (120));
+        settings.removeFromLeft (gap);
+        loopBars.setBounds (settings.removeFromLeft (juce::jmin (170, settings.getWidth() / 2)));
+    }
 
     area.removeFromTop (4);
     auto status = area.removeFromTop (22);
@@ -2196,11 +2318,14 @@ void JamPanel::paint (juce::Graphics& g)
         }
     }
 
-    for (auto [column, heading] : { std::pair { setupArea, "BAND" },
-                                    std::pair { metronomeArea, "METRONOME" },
-                                    std::pair { chartArea, "CHORDS" },
-                                    std::pair { mixArea, "MIX" },
-                                    std::pair { loopArea, "LOOPS" } })
+    const std::vector<std::pair<juce::Rectangle<int>, const char*>> boxes
+        = showingTracks ? std::vector<std::pair<juce::Rectangle<int>, const char*>> {
+                              { libraryArea, "LIBRARY" }, { playerArea, "PLAYER" }, { mixArea, "MIX" }, { loopArea, "LOOPS" } }
+                        : std::vector<std::pair<juce::Rectangle<int>, const char*>> {
+                              { setupArea, "BAND" }, { metronomeArea, "METRONOME" }, { chartArea, "CHORDS" },
+                              { mixArea, "MIX" }, { loopArea, "LOOPS" } };
+
+    for (const auto& [column, heading] : boxes)
     {
         g.setColour (Theme::sunken.withAlpha (0.6f));
         g.fillRoundedRectangle (column.toFloat(), 6.0f);
